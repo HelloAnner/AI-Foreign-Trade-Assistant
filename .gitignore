@@ -83,6 +83,7 @@ docker-compose.override.yml
 *.override.yaml
 
 # Project Specific
+AGENTS.md
 backend/static/
 .codex/
 package/.DS_Store
