@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@fta/contact-score": "*",
     "@fta/core": "*",
     "@fta/s0-playbook": "*",
     "@fta/shared": "*",
