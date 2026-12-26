@@ -38,6 +38,8 @@ export const AccountSourceSchema = z.enum([
   "keyword_search",
   "expo_booth_qr",
   "expo_batch_ocr",
+  "expo_batch_card",
+  "expo_exhibitor",
   "csv_revival",
   "radar_watchlist",
   "manual",

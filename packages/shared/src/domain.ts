@@ -51,6 +51,25 @@ export function mergeGradeMonotonic(existing: AccountGrade, incoming: AccountGra
 }
 
 /**
+ * Cross-entry merge & monotonic grade upgrade formula (PDF #3 VDGS9D6Q §2.3):
+ * Cold outreach B (65-79) + Expo face-to-face card => +15 score boost (capped at 100),
+ * monotonic D < C < B < A (never auto-downgrades).
+ */
+export function computeMergedGrade(
+  existingScore: number,
+  existingGrade: AccountGrade,
+  incomingScore: number,
+  isExpoFaceToFace: boolean,
+): { totalScore: number; grade: AccountGrade; upgraded: boolean } {
+  const base = Math.max(existingScore, incomingScore);
+  const boosted = Math.min(100, Math.max(0, Math.round(base + (isExpoFaceToFace ? 15 : 0))));
+  const candidate: AccountGrade =
+    boosted >= 80 ? "A" : boosted >= 65 ? "B" : boosted >= 50 ? "C" : "D";
+  const grade = mergeGradeMonotonic(existingGrade, candidate);
+  return { totalScore: boosted, grade, upgraded: GRADE_RANK[grade] > GRADE_RANK[existingGrade] };
+}
+
+/**
  * Maps DMU verification confidence (0..100) to the deterministic 85/55 release gate
  * (PDF #1 Sec 4.3: >=85 auto_send green, 55..84 manual_review yellow, <55 hard_blocked red).
  */
