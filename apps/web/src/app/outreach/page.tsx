@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Clock,
   GitCommitHorizontal,
+  Inbox,
   Kanban,
   ListChecks,
   Radar,
@@ -29,6 +30,9 @@ import {
   OutreachPulseTimeline,
   OutreachSwimlaneBoard,
 } from "@/components/outreach/OutreachBoardAndTimeline";
+import { UnifiedReplyInboxPane } from "@/components/outreach/UnifiedReplyInboxPane";
+import { InboxSkeleton } from "@/components/ui/skeletons";
+import { getCachedInboxUnreadSummary } from "@/lib/dashboard/client";
 import { cn, EditorialCard, MaskedText, PillBadge } from "@/components/ui/primitives";
 
 /* ==========================================================================
@@ -39,7 +43,7 @@ import { cn, EditorialCard, MaskedText, PillBadge } from "@/components/ui/primit
    - 3 Seamless Views: Batch Review Workbench | 4-Col Swimlane Board | Pulse Timeline
    ========================================================================== */
 
-type OutreachViewMode = "workbench" | "board" | "timeline";
+type OutreachViewMode = "workbench" | "inbox" | "board" | "timeline";
 
 const GLOBAL_TIMEZONE_STRIP = [
   { label: "DACH 德语区", tz: "Europe/Berlin", cc: "DE" },
@@ -52,16 +56,32 @@ function OutreachPageInner() {
   const searchParams = useSearchParams();
   const { supplier } = useWorkspace();
 
-  const [viewMode, setViewMode] = useState<OutreachViewMode>("workbench");
+  const deepLinkView = searchParams.get("view");
+  const deepLinkIntent = searchParams.get("intent");
+  const deepLinkThreadId = searchParams.get("threadId");
+  const deepLinkDraftId = searchParams.get("draftId");
+  const deepLinkSource = searchParams.get("source");
+  const deepLinkDomain = searchParams.get("domain");
+
+  const [viewMode, setViewMode] = useState<OutreachViewMode>(() =>
+    deepLinkView === "inbox" || deepLinkThreadId || deepLinkIntent ? "inbox" : "workbench"
+  );
   const [items, setItems] = useState<OutreachReviewItem[]>([]);
   const [quotas, setQuotas] = useState<SenderMailboxQuota[]>([]);
   const [backendLive, setBackendLive] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [inboxUnread, setInboxUnread] = useState<number>(0);
 
-  const deepLinkDraftId = searchParams.get("draftId");
-  const deepLinkSource = searchParams.get("source");
-  const deepLinkDomain = searchParams.get("domain");
+  useEffect(() => {
+    setInboxUnread(getCachedInboxUnreadSummary().unread);
+  }, [viewMode]);
+
+  useEffect(() => {
+    if (deepLinkView === "inbox" || deepLinkThreadId || deepLinkIntent) {
+      setViewMode("inbox");
+    }
+  }, [deepLinkIntent, deepLinkThreadId, deepLinkView]);
 
   const attachments = useMemo(() => {
     const base = mergeSupplierPdfAssets(supplier.assets);
@@ -234,14 +254,20 @@ function OutreachPageInner() {
               查看雷达告警中心
             </Link>
 
-            {/* 3-View Switcher */}
-            <div className="inline-flex rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-stone)] p-0.5">
+            {/* 4-View Switcher (including Unified Reply Inbox) */}
+            <div className="inline-flex flex-wrap rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-stone)] p-0.5">
               {(
                 [
                   { id: "workbench", label: "批量审核工作台", icon: ListChecks },
+                  { id: "inbox", label: "统一回复收件箱", icon: Inbox, badge: inboxUnread },
                   { id: "board", label: "四列泳道看板", icon: Kanban },
                   { id: "timeline", label: "脉冲时间轴", icon: GitCommitHorizontal },
-                ] as const
+                ] as Array<{
+                  id: OutreachViewMode;
+                  label: string;
+                  icon: React.ComponentType<{ className?: string }>;
+                  badge?: number;
+                }>
               ).map((tab) => {
                 const Icon = tab.icon;
                 const active = viewMode === tab.id;
@@ -259,6 +285,11 @@ function OutreachPageInner() {
                   >
                     <Icon className="h-3.5 w-3.5" />
                     {tab.label}
+                    {tab.badge && tab.badge > 0 ? (
+                      <span className="rounded-full bg-[var(--clay-500)] px-1.5 py-0 font-mono-code text-[10px] text-white">
+                        {tab.badge}
+                      </span>
+                    ) : null}
                   </button>
                 );
               })}
@@ -322,6 +353,14 @@ function OutreachPageInner() {
         />
       )}
 
+      {viewMode === "inbox" && (
+        <UnifiedReplyInboxPane
+          initialIntent={deepLinkIntent}
+          initialThreadId={deepLinkThreadId}
+          onToast={showToast}
+        />
+      )}
+
       {viewMode === "board" && (
         <OutreachSwimlaneBoard
           items={items}
@@ -342,13 +381,7 @@ function OutreachPageInner() {
 
 export default function OutreachBoardPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="rounded-[10px] border border-[var(--border-hairline)] bg-white p-8 text-center text-[13px] text-[var(--ink-muted)]">
-          正在加载批量触达审核台与时区节流状态…
-        </div>
-      }
-    >
+    <Suspense fallback={<InboxSkeleton />}>
       <OutreachPageInner />
     </Suspense>
   );

@@ -811,34 +811,34 @@ export default function CustomersPage() {
                       </td>
 
                       {/* Quick Actions + Open 360° Drawer */}
-                      <td className="py-3 pl-3 pr-4 align-top text-right">
+                      <td className="py-3 pl-3 pr-4 align-top text-right whitespace-nowrap">
                         <div className="inline-flex flex-col items-end gap-1.5">
-                          <div className="flex items-center gap-1">
+                          <div className="flex items-center gap-1 whitespace-nowrap">
                             <button
                               type="button"
                               onClick={() => void handleBatchAction([c.rootDomain], "outreach")}
                               className={cn(
-                                "inline-flex h-7 items-center gap-1 rounded-[6px] border px-2 text-[11px] font-semibold transition-colors cursor-pointer",
+                                "inline-flex h-7 items-center gap-1 rounded-[6px] border px-2 text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer",
                                 c.pushedToOutreach
                                   ? "border-[var(--sage-border)] bg-[var(--sage-tint)] text-[var(--sage-600)]"
                                   : "border-[var(--clay-border)] bg-[var(--clay-tint)] text-[var(--clay-700)] hover:bg-[var(--clay-500)] hover:text-white"
                               )}
                             >
-                              <Send className="h-3 w-3" />
+                              <Send className="h-3 w-3 shrink-0" />
                               {c.pushedToOutreach ? "已入触达" : "推触达"}
                             </button>
                             <button
                               type="button"
                               onClick={() => void handleBatchAction([c.rootDomain], "radar")}
                               className={cn(
-                                "inline-flex h-7 items-center gap-1 rounded-[6px] border px-2 text-[11px] font-semibold transition-colors cursor-pointer",
+                                "inline-flex h-7 items-center gap-1 rounded-[6px] border px-2 text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer",
                                 c.inRadarWatchlist
                                   ? "border-[var(--fig-border)] bg-[var(--fig-tint)] text-[var(--fig-500)]"
                                   : "border-[var(--border-strong)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--surface-stone)]"
                               )}
                               title="加入 09 大客户监控雷达"
                             >
-                              <Radar className="h-3 w-3" />
+                              <Radar className="h-3 w-3 shrink-0" />
                               {c.inRadarWatchlist ? "监控中" : "雷达"}
                             </button>
                           </div>
@@ -846,10 +846,10 @@ export default function CustomersPage() {
                           <button
                             type="button"
                             onClick={() => setActiveDrawerDomain(c.rootDomain)}
-                            className="inline-flex items-center gap-1 text-[11.5px] font-bold text-[var(--cobalt-600)] hover:underline cursor-pointer"
+                            className="inline-flex items-center gap-1 text-[11.5px] font-bold text-[var(--cobalt-600)] hover:underline whitespace-nowrap cursor-pointer"
                           >
                             打开 360° 详情抽屉
-                            <ArrowUpRight className="h-3 w-3" />
+                            <ArrowUpRight className="h-3 w-3 shrink-0" />
                           </button>
                         </div>
                       </td>

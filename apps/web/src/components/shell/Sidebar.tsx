@@ -9,6 +9,7 @@ import {
   Compass,
   Crosshair,
   FileSpreadsheet,
+  Inbox,
   LayoutDashboard,
   QrCode,
   Radar,
@@ -18,6 +19,7 @@ import {
 } from "lucide-react";
 import { useWorkspace } from "@/contexts/workspace-context";
 import { getGlobalRadarAndOutreachCounts } from "@/lib/radar-outreach/client";
+import { getCachedInboxUnreadSummary } from "@/lib/dashboard/client";
 import { cn, PillBadge, type BadgeTone } from "@/components/ui/primitives";
 
 interface NavEntry {
@@ -38,9 +40,13 @@ export function Sidebar() {
     draftPending: number;
     repliedCount: number;
   } | null>(null);
+  const [inboxSummary, setInboxSummary] = useState<{ unread: number; highIntent: number } | null>(
+    null
+  );
 
   useEffect(() => {
     setLiveCounts(getGlobalRadarAndOutreachCounts());
+    setInboxSummary(getCachedInboxUnreadSummary());
   }, [pathname]);
 
   const dmuActiveCount = icp.dmuRoles.filter(
@@ -129,6 +135,18 @@ export function Sidebar() {
           href: "/outreach",
           icon: Send,
           badge: liveCounts ? `${liveCounts.draftPending} 待审` : "6 待审",
+          badgeTone: "clay",
+          featuredAccent: "clay",
+        },
+        {
+          num: "8B",
+          label: "统一回复收件箱",
+          href: "/inbox",
+          icon: Inbox,
+          badge:
+            inboxSummary && inboxSummary.unread > 0
+              ? `${inboxSummary.unread} 未读`
+              : `${inboxSummary?.highIntent ?? 2} RFQ`,
           badgeTone: "clay",
           featuredAccent: "clay",
         },

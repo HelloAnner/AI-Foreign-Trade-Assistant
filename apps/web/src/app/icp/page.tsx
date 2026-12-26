@@ -34,6 +34,7 @@ import {
   cn,
   ConfidenceGateBadge,
   EditorialCard,
+  MaskedText,
   PillBadge,
   TagEditor,
   TermChip,
@@ -1219,7 +1220,12 @@ export default function TargetIcpPage() {
                 <ConfidenceGateBadge score={activeSim.dmuConfidence} compact />
               </div>
               <div className="text-[11px] text-[var(--ink-secondary)]">
-                DMU：{activeSim.dmuContact}
+                DMU：
+                {activeSim.dmuContact.includes("@") ? (
+                  <MaskedText value={activeSim.dmuContact} kind="email" mono />
+                ) : (
+                  activeSim.dmuContact
+                )}
               </div>
 
               <div className="space-y-1.5 pt-1 text-[11px]">

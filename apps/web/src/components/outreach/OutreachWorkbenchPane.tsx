@@ -55,6 +55,7 @@ import {
   MaskedText,
   PillBadge,
 } from "@/components/ui/primitives";
+import { useDemoMask } from "@/contexts/demo-mask-context";
 
 /* ==========================================================================
    Page 08 · View A: 「人机协同批量触达审核台」
@@ -91,6 +92,7 @@ export function OutreachWorkbenchPane({
   onApproveBatch,
   onToast,
 }: Props) {
+  const { maskValue, maskInlineText } = useDemoMask();
   const [scenarioFilter, setScenarioFilter] = useState<OutreachScenario | "all">("all");
   const [gateFilter, setGateFilter] = useState<EmailGateTier | "all">("all");
   const [onlyDrafts, setOnlyDrafts] = useState(false);
@@ -538,7 +540,7 @@ export function OutreachWorkbenchPane({
                 >
                   {quotas.map((q) => (
                     <option key={q.id} value={q.id}>
-                      {q.email} ({q.sentToday}/{q.dailyLimit})
+                      {maskValue(q.email, "email")} ({q.sentToday}/{q.dailyLimit})
                     </option>
                   ))}
                 </select>
@@ -661,7 +663,7 @@ export function OutreachWorkbenchPane({
                         </div>
                       </div>
                       <p className="whitespace-pre-line text-[var(--ink-secondary)] leading-relaxed">
-                        {msg.bodyText}
+                        {maskInlineText(msg.bodyText)}
                       </p>
                     </div>
                   ))}
