@@ -11,16 +11,16 @@ import { EyeOff } from "lucide-react";
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { authenticated } = useAuth();
+  const { authenticated, loading } = useAuth();
   const { masked, setMasked } = useDemoMask();
 
   const isLoginRoute = pathname === "/login";
 
   useEffect(() => {
-    if (!authenticated && !isLoginRoute) {
+    if (!loading && !authenticated && !isLoginRoute) {
       router.replace("/login");
     }
-  }, [authenticated, isLoginRoute, router]);
+  }, [loading, authenticated, isLoginRoute, router]);
 
   if (isLoginRoute) {
     return <>{children}</>;

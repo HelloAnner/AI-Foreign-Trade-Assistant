@@ -1,0 +1,53 @@
+{
+	email {$FTA_ACME_EMAIL:ops@example.com}
+	servers {
+		protocols h1 h2 h3
+	}
+}
+
+{$FTA_DOMAIN:localhost} {
+	encode zstd gzip
+
+	# Allow batch uploads of 30+ business card photos & product catalog PDFs
+	request_body {
+		max_size 30MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# SSE Event Streams: disable buffering so real-time agent/hunter/expo progress streams instantly
+	@sse {
+		path /api/events /api/hunter/runs/*/stream /api/expo/batches/*/stream
+	}
+	handle @sse {
+		reverse_proxy tradepilot:3000 {
+			flush_interval -1
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	handle {
+		reverse_proxy tradepilot:3000 {
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	log {
+		output file /var/log/caddy/access.log {
+			roll_size 20mb
+			roll_keep 5
+			roll_keep_for 336h
+		}
+		format json
+	}
+}

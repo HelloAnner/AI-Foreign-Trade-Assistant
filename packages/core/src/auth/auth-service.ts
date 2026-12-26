@@ -44,7 +44,36 @@ export class AuthService {
   async ensureBootstrapped(): Promise<AuthStore> {
     return this.lock.run("auth", async () => {
       const existing = await readJsonFile(this.authPath, AuthStoreSchema);
-      if (existing) return existing;
+      if (existing) {
+        if (
+          process.env.FTA_SYNC_ADMIN_PASSWORD === "true" &&
+          this.defaultPassword &&
+          this.defaultPassword.length >= 8
+        ) {
+          const computed = Buffer.from(
+            this.hashPassword(this.defaultPassword, existing.passwordSalt),
+            "hex",
+          );
+          const expected = Buffer.from(existing.passwordHash, "hex");
+          const sameUser = existing.adminUsername === this.defaultUsername;
+          const samePass =
+            computed.length === expected.length && crypto.timingSafeEqual(computed, expected);
+          if (!sameUser || !samePass) {
+            const saltHex = crypto.randomBytes(16).toString("hex");
+            const hashHex = this.hashPassword(this.defaultPassword, saltHex);
+            const updated = AuthStoreSchema.parse({
+              ...existing,
+              adminUsername: this.defaultUsername,
+              passwordHash: hashHex,
+              passwordSalt: saltHex,
+              updatedAt: new Date().toISOString(),
+            });
+            await atomicWriteJson(this.authPath, updated);
+            return updated;
+          }
+        }
+        return existing;
+      }
 
       const saltHex = crypto.randomBytes(16).toString("hex");
       const hashHex = this.hashPassword(this.defaultPassword, saltHex);

@@ -465,7 +465,7 @@ export async function loginAdmin(password: string): Promise<{
     }
     return { ok: true, token: tok, mode: "backend" };
   }
-  if (!res.ok && (res.status === 404 || res.status === 0)) {
+  if (!res.ok && !liveBackendEnabled && (res.status === 404 || res.status === 0)) {
     if (password.trim().length < 4) {
       return { ok: false, mode: "local_adapter", error: "访问口令长度至少 4 位" };
     }
@@ -478,7 +478,7 @@ export async function loginAdmin(password: string): Promise<{
   return {
     ok: false,
     mode: "backend",
-    error: !res.ok && res.status === 401 ? "管理员口令错误（默认：changeme123）" : "访问口令校验失败，请检查后重试",
+    error: !res.ok && res.status === 401 ? "管理员访问口令错误，请检查 FTA_ADMIN_PASSWORD 后重试" : "访问口令校验失败，请检查后重试",
   };
 }
 

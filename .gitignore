@@ -27,9 +27,11 @@ Icon?
 !**/.env.sample
 !**/.env.template
 
-# Local File Workspace DB, Cache & Logs (NEVER commit runtime customer data or encrypted secrets)
+# Local File Workspace DB, Cache, Backups & Logs (NEVER commit runtime customer data or encrypted secrets)
 data/
 **/data/
+backups/
+**/backups/
 logs/
 **/logs/
 **/log/

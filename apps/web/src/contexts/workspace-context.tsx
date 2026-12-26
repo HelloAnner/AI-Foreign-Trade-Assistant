@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { useAuth } from "@/contexts/auth-context";
 import type { IcpProfile, ProviderHubConfig, SupplierProfile } from "@/lib/ui/types";
 import {
   DEFAULT_ICP_PROFILE,
@@ -179,6 +180,7 @@ export function WorkspaceProvider({
   backendMounted?: boolean;
 }) {
   setLiveBackendEnabled(backendMounted);
+  const { authenticated } = useAuth();
   const [supplier, setSupplier] = useState<SupplierProfile>(DEFAULT_SUPPLIER_PROFILE);
   const [icp, setIcp] = useState<IcpProfile>(DEFAULT_ICP_PROFILE);
   const [providers, setProviders] = useState<ProviderHubConfig>(DEFAULT_PROVIDER_HUB);
@@ -188,7 +190,12 @@ export function WorkspaceProvider({
   const [lastSavedMessage, setLastSavedMessage] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!authenticated) {
+      setHydrating(false);
+      return undefined;
+    }
     let active = true;
+    setHydrating(true);
     (async () => {
       const [sRes, iRes, pRes] = await Promise.all([
         fetchSupplierProfile(),
@@ -209,7 +216,7 @@ export function WorkspaceProvider({
     return () => {
       active = false;
     };
-  }, []);
+  }, [authenticated]);
 
   const flashSaved = useCallback((msg: string) => {
     setLastSavedMessage(msg);

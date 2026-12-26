@@ -5,6 +5,7 @@ import { loginAdmin, logoutAdmin, setLiveBackendEnabled } from "@/lib/ui/api-cli
 
 interface AuthContextValue {
   authenticated: boolean;
+  authRequired: boolean;
   operatorName: string;
   loading: boolean;
   signIn: (password: string) => Promise<{ ok: boolean; error?: string }>;
@@ -17,15 +18,45 @@ const TOKEN_KEY = "tradepilot.auth.token.v1";
 export function AuthProvider({
   children,
   backendMounted = false,
+  authRequired = false,
 }: {
   children: React.ReactNode;
   backendMounted?: boolean;
+  authRequired?: boolean;
 }) {
   setLiveBackendEnabled(backendMounted);
-  const [authenticated, setAuthenticated] = useState(true);
-  const [loading, setLoading] = useState(false);
+  const [authenticated, setAuthenticated] = useState(!authRequired);
+  const [loading, setLoading] = useState(authRequired);
 
   useEffect(() => {
+    if (authRequired) {
+      if (typeof window !== "undefined" && window.location.pathname === "/login") {
+        setAuthenticated(false);
+        setLoading(false);
+        return undefined;
+      }
+      let active = true;
+      fetch("/api/auth/me", { credentials: "same-origin" })
+        .then(async (res) => {
+          if (!active) return;
+          if (res.ok) {
+            const data = (await res.json()) as { ok?: boolean };
+            setAuthenticated(Boolean(data.ok));
+          } else {
+            setAuthenticated(false);
+          }
+        })
+        .catch(() => {
+          if (active) setAuthenticated(false);
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+      return () => {
+        active = false;
+      };
+    }
+
     try {
       const existing = window.localStorage.getItem(TOKEN_KEY);
       // Keep direct access seamless on first load in local workspace; explicit logout sets "logged_out"
@@ -37,7 +68,8 @@ export function AuthProvider({
     } catch {
       setAuthenticated(true);
     }
-  }, []);
+    return undefined;
+  }, [authRequired]);
 
   const signIn = useCallback(async (password: string) => {
     setLoading(true);
@@ -67,6 +99,7 @@ export function AuthProvider({
     <AuthContext.Provider
       value={{
         authenticated,
+        authRequired,
         operatorName: "Anner · 作战总控",
         loading,
         signIn,
