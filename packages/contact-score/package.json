@@ -1,0 +1,35 @@
+{
+  "name": "@fta/contact-score",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "D2.2 A3 DMU Discovery (L1-L4 + BYOK Hunter/Apollo), G1-G4 No-Send Email Verification & 85/55 Gate, Transparent A/B/C/D Scoring & S0-Anchored 1-Sentence Icebreaker Engine",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fta/core": "*",
+    "@fta/s0-playbook": "*",
+    "@fta/shared": "*",
+    "@mariozechner/pi-agent-core": "^0.73.1",
+    "@mariozechner/pi-ai": "^0.73.1",
+    "tldts": "^7.0.15",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.2"
+  }
+}

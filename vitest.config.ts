@@ -7,6 +7,7 @@ export default defineConfig({
       "@fta/shared": path.resolve(__dirname, "packages/shared/src/index.ts"),
       "@fta/core": path.resolve(__dirname, "packages/core/src/index.ts"),
       "@fta/s0-playbook": path.resolve(__dirname, "packages/s0-playbook/src/index.ts"),
+      "@fta/contact-score": path.resolve(__dirname, "packages/contact-score/src/index.ts"),
       "@fta/hunter-engine": path.resolve(__dirname, "packages/hunter-engine/src/index.ts"),
     },
   },

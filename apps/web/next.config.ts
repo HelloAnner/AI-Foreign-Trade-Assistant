@@ -5,7 +5,13 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   outputFileTracingRoot: path.resolve(import.meta.dirname, "../.."),
-  transpilePackages: ["@fta/shared", "@fta/core", "@fta/s0-playbook", "@fta/hunter-engine"],
+  transpilePackages: [
+    "@fta/shared",
+    "@fta/core",
+    "@fta/s0-playbook",
+    "@fta/contact-score",
+    "@fta/hunter-engine",
+  ],
   serverExternalPackages: [
     "@mariozechner/pi-agent-core",
     "@mariozechner/pi-ai",

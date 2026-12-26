@@ -12,9 +12,9 @@
   ],
   "scripts": {
     "dev": "npm --workspace @fta/web run dev",
-    "build": "npm --workspace @fta/shared run build && npm --workspace @fta/core run build && npm --workspace @fta/s0-playbook run build && npm --workspace @fta/hunter-engine run build && npm --workspace @fta/web run build",
+    "build": "npm --workspace @fta/shared run build && npm --workspace @fta/core run build && npm --workspace @fta/s0-playbook run build && npm --workspace @fta/contact-score run build && npm --workspace @fta/hunter-engine run build && npm --workspace @fta/web run build",
     "start": "npm --workspace @fta/web run start",
-    "typecheck": "npm --workspace @fta/shared run typecheck && npm --workspace @fta/core run typecheck && npm --workspace @fta/s0-playbook run typecheck && npm --workspace @fta/hunter-engine run typecheck && npm --workspace @fta/web run typecheck",
+    "typecheck": "npm --workspace @fta/shared run typecheck && npm --workspace @fta/core run typecheck && npm --workspace @fta/s0-playbook run typecheck && npm --workspace @fta/contact-score run typecheck && npm --workspace @fta/hunter-engine run typecheck && npm --workspace @fta/web run typecheck",
     "test": "vitest run",
     "test:watch": "vitest",
     "db:migrate": "npm --workspace @fta/core run db:migrate",
