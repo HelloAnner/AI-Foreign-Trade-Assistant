@@ -16,7 +16,8 @@ export function buildOpenApiSpec() {
       { name: "System", description: "Health, migrations, and OpenAPI contract" },
       { name: "Auth", description: "Admin HttpOnly JWT auth and Booth QR scoped tokens" },
       { name: "Providers", description: "Page 10 multi-provider routing & AES-256-GCM masked secrets" },
-      { name: "Companies", description: "One-company-per-folder workspace, DMU contacts & evidence" },
+      { name: "Companies", description: "One-company-per-folder 360° customer asset hub, DMU contacts, evidence & ICP feedback" },
+      { name: "Imports", description: "Entry ③ Customs/Google Maps CSV & Excel dead-list smart revival pipeline" },
       { name: "Tasks & SSE", description: "Async task queue and SSE event bus with Last-Event-ID replay" },
       { name: "Cache", description: "3-tier cache & scanned-domains.jsonl cost-saving metrics" },
     ],
@@ -107,8 +108,91 @@ export function buildOpenApiSpec() {
       "/api/companies/{domain}": {
         get: {
           tags: ["Companies"],
-          summary: "Read 360-degree company workspace (profile, DMU contacts, evidence, outreach, traces, files)",
-          responses: { "200": { description: "Full company workspace bundle" }, "404": { description: "Not found" } },
+          summary: "Read 360-degree company archive (profile, sourceBatches, DMU verification summary, evidence, expo notes, radar, outreach, traces, feedback rules, timeline, files)",
+          responses: { "200": { description: "Full 360-degree company workspace & archive" }, "404": { description: "Not found" } },
+        },
+        patch: {
+          tags: ["Companies"],
+          summary: "Update company profile fields, tags, status, or apply explicit manual grade override",
+          responses: { "200": { description: "Updated company profile" }, "404": { description: "Not found" } },
+        },
+      },
+      "/api/companies/{domain}/files": {
+        get: {
+          tags: ["Companies"],
+          summary: "Browse or read native files inside data/companies/{domain}/ with path-traversal protection",
+          responses: { "200": { description: "File listing or file contents" }, "404": { description: "Not found" } },
+        },
+      },
+      "/api/companies/{domain}/notes": {
+        post: {
+          tags: ["Companies"],
+          summary: "Add an expo booth or CRM communication note to the company workspace and timeline",
+          responses: { "201": { description: "Created note" }, "404": { description: "Not found" } },
+        },
+      },
+      "/api/companies/{domain}/feedback": {
+        post: {
+          tags: ["Companies"],
+          summary: "Mark false_positive (误放), false_negative (误杀), or grade_override and one-click persist rule patch to ICP feedback-rules.json & icp.json",
+          responses: { "201": { description: "Updated account & created ICP rule patch" }, "404": { description: "Not found" } },
+        },
+      },
+      "/api/companies/batch": {
+        post: {
+          tags: ["Companies"],
+          summary: "Batch add selected accounts to Radar Watchlist, add/remove tags, or update status",
+          responses: { "200": { description: "Batch action summary" } },
+        },
+      },
+      "/api/companies/export": {
+        get: {
+          tags: ["Companies"],
+          summary: "Export filtered customer asset library accounts to clean Excel (.xlsx) or CSV",
+          responses: { "200": { description: "Binary Excel or CSV download" } },
+        },
+        post: {
+          tags: ["Companies"],
+          summary: "Export selected domains or filtered customer asset library accounts to clean Excel (.xlsx) or CSV",
+          responses: { "200": { description: "Binary Excel or CSV download" } },
+        },
+      },
+      "/api/imports/preview": {
+        post: {
+          tags: ["Imports"],
+          summary: "Upload Customs/Google Maps CSV or XLSX to auto-detect encoding, smart-map columns, and preview deduplication stats",
+          responses: { "200": { description: "Import preview & suggested column mapping" } },
+        },
+      },
+      "/api/imports": {
+        get: {
+          tags: ["Imports"],
+          summary: "List all CSV/Excel dead-list revival import batches",
+          responses: { "200": { description: "Import batch summaries" } },
+        },
+        post: {
+          tags: ["Imports"],
+          summary: "Launch async Customs/CSV dead-list revival cleaning pipeline with cache anti-collision & monotonic CRM merge",
+          responses: { "201": { description: "Created import batch" } },
+        },
+      },
+      "/api/imports/{batchId}": {
+        get: {
+          tags: ["Imports"],
+          summary: "Inspect import batch progress, stats, revived buyers, cache hits, and eliminated reasons",
+          responses: { "200": { description: "Import batch detail" }, "404": { description: "Not found" } },
+        },
+        delete: {
+          tags: ["Imports"],
+          summary: "Cancel a running import revival batch",
+          responses: { "200": { description: "Cancelled batch" }, "404": { description: "Not found" } },
+        },
+      },
+      "/api/imports/{batchId}/export": {
+        get: {
+          tags: ["Imports"],
+          summary: "Download clean 3-sheet Excel (.xlsx) or UTF-8-BOM CSV report for a completed import batch",
+          responses: { "200": { description: "Binary Excel or CSV file" }, "404": { description: "Not found" } },
         },
       },
       "/api/tasks": {

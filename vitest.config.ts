@@ -9,6 +9,8 @@ export default defineConfig({
       "@fta/s0-playbook": path.resolve(__dirname, "packages/s0-playbook/src/index.ts"),
       "@fta/contact-score": path.resolve(__dirname, "packages/contact-score/src/index.ts"),
       "@fta/hunter-engine": path.resolve(__dirname, "packages/hunter-engine/src/index.ts"),
+      "@fta/csv-crm": path.resolve(__dirname, "packages/csv-crm/src/index.ts"),
+      "@": path.resolve(__dirname, "apps/web/src"),
     },
   },
   test: {
