@@ -1,0 +1,29 @@
+{
+  "name": "@fta/core",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "db:migrate": "tsx src/storage/cli.ts up",
+    "db:rollback": "tsx src/storage/cli.ts down",
+    "db:status": "tsx src/storage/cli.ts status"
+  },
+  "dependencies": {
+    "@fta/shared": "*",
+    "@mariozechner/pi-agent-core": "^0.73.1",
+    "@mariozechner/pi-ai": "^0.73.1",
+    "jose": "^6.0.11",
+    "zod": "^3.24.2"
+  }
+}
