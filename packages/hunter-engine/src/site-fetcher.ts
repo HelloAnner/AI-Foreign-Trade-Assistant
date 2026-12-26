@@ -122,10 +122,18 @@ export function convertHtmlToCleanMarkdown(html: string, baseUrl: string): Parse
     }
   }
 
-  // Convert structural HTML to GFM Markdown while removing noise tags
+  // Preserve mailto: and tel: targets before stripping HTML tags (critical for German /impressum DMU extraction!)
   let body = html
     .replace(/<!--[\s\S]*?-->/g, " ")
     .replace(/<(script|style|noscript|svg|iframe|canvas|template|dialog)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+    .replace(
+      /<a[^>]+href=["']mailto:([^"'?]+)(?:\?[^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi,
+      (_m, email, label) => ` ${label} (${decodeURIComponent(String(email)).trim()}) `,
+    )
+    .replace(
+      /<a[^>]+href=["']tel:([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
+      (_m, tel, label) => ` ${label} (Tel: ${String(tel).trim()}) `,
+    )
     // Preserve heading hierarchy
     .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, "\n# $1\n")
     .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, "\n## $1\n")
@@ -327,8 +335,9 @@ export class LayeredSiteFetcher {
       };
     }
 
-    // 2. Fetch Homepage with <=5s SiteFetchGuard
-    const home = await this.fetchSinglePage({
+    // 2. Fetch Homepage with <=5s SiteFetchGuard (auto-retry www.<domain> on apex TLS/connect failure)
+    let resolvedOrigin = origin;
+    let home = await this.fetchSinglePage({
       rootDomain,
       url: `${origin}/`,
       slot: "home",
@@ -336,10 +345,30 @@ export class LayeredSiteFetcher {
       signal: params.signal,
     });
 
+    if (
+      home.status === "failed" &&
+      !this.options.resolveOriginForDomain &&
+      !hostname.startsWith("www.") &&
+      !params.signal?.aborted
+    ) {
+      const wwwOrigin = `https://www.${rootDomain}`;
+      const wwwHome = await this.fetchSinglePage({
+        rootDomain,
+        url: `${wwwOrigin}/`,
+        slot: "home",
+        slug: "home",
+        signal: params.signal,
+      });
+      if (wwwHome.status !== "failed") {
+        home = wwwHome;
+        resolvedOrigin = wwwOrigin;
+      }
+    }
+
     if (home.status === "failed") {
       return {
         rootDomain,
-        websiteUrl: origin,
+        websiteUrl: resolvedOrigin,
         alive: false,
         deadReasonCode: "dead_or_blocked",
         deadReasonText: home.error || "首页不可达或触发 5s 熔断",
@@ -354,10 +383,18 @@ export class LayeredSiteFetcher {
       };
     }
 
+    if (!this.options.resolveOriginForDomain) {
+      try {
+        resolvedOrigin = new URL(home.finalUrl || home.url).origin;
+      } catch {
+        // keep resolvedOrigin
+      }
+    }
+
     if (home.parkedReason) {
       return {
         rootDomain,
-        websiteUrl: origin,
+        websiteUrl: resolvedOrigin,
         alive: false,
         deadReasonCode: "parked_domain",
         deadReasonText: `停泊域/占位页拦截: ${home.parkedReason}`,
@@ -374,7 +411,7 @@ export class LayeredSiteFetcher {
 
     // 3. Plan high-signal internal pages from real homepage nav links + country statutory table
     const plannedTargets = this.planSubpageTargets({
-      origin,
+      origin: resolvedOrigin,
       countryCode: params.countryCode,
       internalLinks: home.internalLinks,
       includeNewsAndCareers: params.includeNewsAndCareers ?? true,
@@ -692,17 +729,24 @@ export class LayeredSiteFetcher {
       `${params.origin}/products`;
     addTarget(prodLink, "products", "products");
 
-    // Slot 3: Country-Specific Statutory / Legal Page (e.g., DACH /impressum)
+    // Slot 3: Country-Specific Statutory / Legal Page (strictly prioritize /impressum in DACH!)
     const countryKey = params.countryCode.toUpperCase();
     const statutoryFallbacks = STATUTORY_PATHS_BY_COUNTRY[countryKey] ?? ["/impressum", "/legal", "/contact"];
     const statLink =
-      pickLink(/\/(impressum|mentions-legales|legal|note-legali|aviso-legal|kontakt|contact|corporate|company)/i) ??
+      pickLink(/\/(impressum|mentions-legales|note-legali|aviso-legal|legal-notice|imprint)/i) ??
+      pickLink(/\/(legal|kontakt|contact|corporate|company)/i) ??
       `${params.origin}${statutoryFallbacks[0]}`;
     addTarget(statLink, "statutory", "statutory");
 
-    // Slot 4: About / Company (only if distinct from statutory & discovered or standard)
+    // Slot 4: Contact / Team page if distinct from statutory (high DMU email recall)
+    const contactLink = pickLink(/\/(kontakt|contact|team|ansprechpartner|management|leadership)/i);
+    if (contactLink) {
+      addTarget(contactLink, "statutory", "contact");
+    }
+
+    // Slot 5: About / Company (only if distinct from statutory & discovered or standard)
     const aboutLink =
-      pickLink(/\/(about|about-us|ueber-uns|uber-uns|unternehmen|qui-sommes-nous|chi-siamo|nosotros|company|team|leadership)/i) ??
+      pickLink(/\/(about|about-us|ueber-uns|uber-uns|unternehmen|qui-sommes-nous|chi-siamo|nosotros|company)/i) ??
       `${params.origin}/about`;
     addTarget(aboutLink, "about", "about");
 
@@ -948,11 +992,13 @@ export class LayeredSiteFetcher {
     timedOut: boolean;
     error?: string;
   }> {
-    const scoped = createScopedAbort(HTTP_TIMEOUT_MS, parentSignal);
     let currentUrl = startUrl;
 
-    try {
-      for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      // Per-hop 5.0s TTFB guard: dead/hanging hosts still die <=5.0s on hop 0,
+      // while multi-hop European redirects (apex -> www -> /de/) complete cleanly.
+      const hopScope = createScopedAbort(HTTP_TIMEOUT_MS, parentSignal);
+      try {
         const res = await this.fetchImpl(currentUrl, {
           method: "GET",
           redirect: "manual",
@@ -962,7 +1008,7 @@ export class LayeredSiteFetcher {
             accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             "accept-language": "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7",
           },
-          signal: scoped.signal,
+          signal: hopScope.signal,
         });
 
         if (res.status >= 300 && res.status < 400) {
@@ -1010,27 +1056,27 @@ export class LayeredSiteFetcher {
           body,
           timedOut: false,
         };
+      } catch (err) {
+        const timedOut = hopScope.isTimedOut();
+        return {
+          ok: false,
+          finalUrl: currentUrl,
+          body: "",
+          timedOut,
+          error: timedOut ? `5s 死站熔断超时 (>5000ms)` : (err as Error).message,
+        };
+      } finally {
+        hopScope.cleanup();
       }
-
-      return {
-        ok: false,
-        finalUrl: currentUrl,
-        body: "",
-        timedOut: false,
-        error: "Redirect loop aborted",
-      };
-    } catch (err) {
-      const timedOut = scoped.isTimedOut();
-      return {
-        ok: false,
-        finalUrl: currentUrl,
-        body: "",
-        timedOut,
-        error: timedOut ? `5s 死站熔断超时 (>5000ms)` : (err as Error).message,
-      };
-    } finally {
-      scoped.cleanup();
     }
+
+    return {
+      ok: false,
+      finalUrl: currentUrl,
+      body: "",
+      timedOut: false,
+      error: "Redirect loop aborted",
+    };
   }
 
   private async tryCloudFetchFallback(

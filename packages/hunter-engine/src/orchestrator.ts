@@ -588,6 +588,10 @@ export class HunterOrchestrator {
               state.funnel.scanned += 1;
               state.funnel.cacheHits += outcome.cacheHits;
               state.funnel.spentUsd = Number((state.funnel.spentUsd + outcome.costUsd).toFixed(5));
+              state.funnel.tokensUsed += outcome.tokensUsed ?? 0;
+              if (outcome.dmuVerified) state.funnel.dmuVerified += 1;
+              if (outcome.dmuGreenCount) state.funnel.dmuGreenCount += outcome.dmuGreenCount;
+              if (outcome.dmuYellowCount) state.funnel.dmuYellowCount += outcome.dmuYellowCount;
 
               if (outcome.stage2?.fetchMode === "escalated_tiny_agent") {
                 state.funnel.escalatedJs += 1;
@@ -602,6 +606,13 @@ export class HunterOrchestrator {
                   state.funnel.deadKilled += 1;
                 } else {
                   state.funnel.peersCut += 1;
+                  if (
+                    outcome.eliminated.reasonCode === "b2c_retail" ||
+                    outcome.eliminated.reasonCode === "directory_noise" ||
+                    outcome.eliminated.reasonCode === "irrelevant_category"
+                  ) {
+                    state.funnel.retailOrDirectoryCut += 1;
+                  }
                 }
                 checkpoint.eliminated.push({
                   rootDomain,
@@ -612,12 +623,13 @@ export class HunterOrchestrator {
                   at: new Date().toISOString(),
                 });
               } else if (outcome.stage2) {
-                if (outcome.stage2.tier === "A") state.funnel.qualifiedA += 1;
-                else if (outcome.stage2.tier === "B") state.funnel.qualifiedB += 1;
-                else if (outcome.stage2.tier === "C") state.funnel.qualifiedC += 1;
+                const finalTier = outcome.account?.grade ?? outcome.stage2.tier;
+                if (finalTier === "A") state.funnel.qualifiedA += 1;
+                else if (finalTier === "B") state.funnel.qualifiedB += 1;
+                else if (finalTier === "C") state.funnel.qualifiedC += 1;
                 else state.funnel.disqualifiedD += 1;
 
-                if (outcome.stage2.tier === "A" || outcome.stage2.tier === "B" || outcome.stage2.tier === "C") {
+                if (finalTier === "A" || finalTier === "B" || finalTier === "C") {
                   if (!checkpoint.qualifiedDomains.includes(rootDomain)) {
                     checkpoint.qualifiedDomains.push(rootDomain);
                   }
@@ -792,6 +804,7 @@ export class HunterOrchestrator {
                 fetchMode: "local_http_only",
                 judgeMode: "heuristic",
                 costUsd: 0,
+                tokensUsed: 0,
                 updatedAt: existingProfile.updatedAt,
               },
               costUsd: 0,
@@ -820,6 +833,7 @@ export class HunterOrchestrator {
       });
 
       let totalCost = crawl.costUsd;
+      let totalTokens = 0;
 
       if (!crawl.alive) {
         const reasonCode = crawl.deadReasonCode ?? "dead_or_blocked";
@@ -869,6 +883,7 @@ export class HunterOrchestrator {
         signal: domainScope.signal,
       });
       totalCost += s1.costUsd;
+      totalTokens += s1.tokensUsed ?? 0;
 
       await this.lifecycle.emit(runId, "agent.thought", {
         agentId: "A2",
@@ -903,6 +918,7 @@ export class HunterOrchestrator {
           stage1: s1,
           eliminated: { reasonCode: s1.reasonCode, reasonText: s1.reasonText },
           costUsd: totalCost,
+          tokensUsed: totalTokens,
           cacheHits: crawl.cacheHits,
           latencyMs: Date.now() - started,
         };
@@ -963,6 +979,7 @@ export class HunterOrchestrator {
         signal: domainScope.signal,
       });
       totalCost += s2.costUsd;
+      totalTokens += s2.tokensUsed ?? 0;
 
       // Persist AccountProfile + verified EvidenceItems atomically into FileWorkspaceDb
       const countryProf = resolveCountryProfile(s2.countryCode);
@@ -1061,6 +1078,7 @@ export class HunterOrchestrator {
             reasonText: dqReason,
           },
           costUsd: totalCost,
+          tokensUsed: totalTokens,
           cacheHits: crawl.cacheHits,
           latencyMs: Date.now() - started,
         };
@@ -1101,8 +1119,13 @@ export class HunterOrchestrator {
         evidenceClaims: s2.evidenceClaims,
       });
 
-      // Optional A3 Hook (seam for D2.2 wt-contact-score)
-      if (this.a3Hook && (s2.tier === "A" || s2.tier === "B")) {
+      // A3 DMU & Email Verification Hook (D2.2 @fta/contact-score) with independent 15s budget
+      let dmuVerified = false;
+      let dmuGreenCount = 0;
+      let dmuYellowCount = 0;
+      let finalAccount = account;
+
+      if (this.a3Hook && (s2.tier === "A" || s2.tier === "B" || s2.tier === "C")) {
         await this.lifecycle.emitPacketSent(runId, {
           fromAgent: "A2",
           toAgent: "A3",
@@ -1112,6 +1135,16 @@ export class HunterOrchestrator {
           artifactPath: `companies/${rootDomain}/profile.json`,
         });
 
+        await this.lifecycle.updateAgentState(runId, "A3", {
+          state: "calling_tool",
+          activeDomain: rootDomain,
+          stepIndex: 1,
+          currentTool: "verify_email_g1_g3",
+          actionSummary: `L1-L4 挖掘 ${rootDomain} 决策人与 G1-G4 邮箱验活`,
+          elapsedMs: Date.now() - started,
+        });
+
+        const a3Scope = createScopedAbort(15_000, params.runSignal);
         try {
           const dmuRes = await this.a3Hook({
             runId,
@@ -1121,18 +1154,73 @@ export class HunterOrchestrator {
             crawl,
             icp: context.icp,
             company: context.company,
-            signal: domainScope.signal,
+            signal: a3Scope.signal,
           });
           if (dmuRes) {
+            dmuVerified = true;
             totalCost += dmuRes.costUsd ?? 0;
+            totalTokens += dmuRes.tokensUsed ?? 0;
+            dmuGreenCount = dmuRes.gateSummary?.greenAuto ?? (dmuRes.topDmu?.releaseGate === "green_auto" ? 1 : 0);
+            dmuYellowCount = dmuRes.gateSummary?.yellowReview ?? (dmuRes.topDmu?.releaseGate === "yellow_review" ? 1 : 0);
+
+            if (typeof dmuRes.dmuReachability === "number" || dmuRes.updatedIcebreaker) {
+              const updatedDmuReach =
+                typeof dmuRes.dmuReachability === "number"
+                  ? dmuRes.dmuReachability
+                  : s2.scores.dmuReachability;
+              const recomputed = Math.round(
+                (context.icp.scoringAndRules.weights.categoryFit * s2.scores.categoryFit +
+                  context.icp.scoringAndRules.weights.oemPotential * s2.scores.oemPotential +
+                  context.icp.scoringAndRules.weights.volumeFit * s2.scores.volumeSignal +
+                  context.icp.scoringAndRules.weights.dmuReachability * updatedDmuReach) /
+                  Math.max(
+                    1,
+                    context.icp.scoringAndRules.weights.categoryFit +
+                      context.icp.scoringAndRules.weights.oemPotential +
+                      context.icp.scoringAndRules.weights.volumeFit +
+                      context.icp.scoringAndRules.weights.dmuReachability,
+                  ),
+              );
+              const nextGrade =
+                recomputed >= 80 ? "A" : recomputed >= 65 ? "B" : recomputed >= 50 ? "C" : "D";
+              finalAccount = await this.runtime.db.upsertAccount({
+                rootDomain,
+                companyName: account.companyName,
+                websiteUrl: account.websiteUrl,
+                grade: nextGrade,
+                score: {
+                  ...account.score,
+                  dmuReachability: updatedDmuReach,
+                  total: recomputed,
+                },
+                icebreakerReason: dmuRes.updatedIcebreaker || account.icebreakerReason,
+              });
+            }
+
+            await this.lifecycle.updateAgentState(runId, "A3", {
+              state: "completed",
+              activeDomain: rootDomain,
+              stepIndex: 4,
+              currentTool: null,
+              actionSummary: dmuRes.topDmu
+                ? `锁定 ${dmuRes.topDmu.fullName} (${dmuRes.topDmu.confidence}分 / ${dmuRes.topDmu.releaseGate})`
+                : `完成 ${rootDomain} 验活 (${dmuRes.totalContacts} 联系人)`,
+              elapsedMs: Date.now() - started,
+            });
+
             await this.lifecycle.emit(runId, "dmu.verified", {
               domain: rootDomain,
               topDmu: dmuRes.topDmu ?? null,
+              contacts: dmuRes.contacts ?? (dmuRes.topDmu ? [dmuRes.topDmu] : []),
               totalContacts: dmuRes.totalContacts,
+              gateSummary: dmuRes.gateSummary ?? null,
+              dmuReachability: dmuRes.dmuReachability,
             });
           }
         } catch {
           // A3 enrichment failure must not fail A2 qualification
+        } finally {
+          a3Scope.cleanup();
         }
       }
 
@@ -1141,8 +1229,12 @@ export class HunterOrchestrator {
         stage: "qualified",
         stage1: s1,
         stage2: s2,
-        account,
+        account: finalAccount,
+        dmuVerified,
+        dmuGreenCount,
+        dmuYellowCount,
         costUsd: Number(totalCost.toFixed(5)),
+        tokensUsed: totalTokens,
         cacheHits: crawl.cacheHits,
         latencyMs: Date.now() - started,
       };
@@ -1234,10 +1326,25 @@ export class HunterOrchestrator {
   }
 
   private async emitFunnelStats(runId: string, state: HunterRunState): Promise<void> {
+    const startedMs = state.startedAt ? Date.parse(state.startedAt) : Date.parse(state.createdAt);
+    const elapsedSec = Number.isFinite(startedMs)
+      ? Math.max(0, Math.round((Date.now() - startedMs) / 1000))
+      : 0;
+    const cacheSavedPct =
+      state.funnel.scanned > 0
+        ? Math.min(85, Math.round((state.funnel.cacheHits / Math.max(1, state.funnel.scanned)) * 100))
+        : 0;
     await this.lifecycle.emit(
       runId,
       "funnel.stats",
-      { ...state.funnel },
+      {
+        ...state.funnel,
+        peersCut: Math.max(0, state.funnel.peersCut - state.funnel.retailOrDirectoryCut),
+        retailOrDirectoryCut: state.funnel.retailOrDirectoryCut,
+        escalatedTinyAgent: state.funnel.escalatedJs,
+        cacheSavedPct,
+        elapsedSec,
+      },
       { coalesceKey: "funnel.stats" },
     );
   }

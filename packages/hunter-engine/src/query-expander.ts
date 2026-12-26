@@ -274,8 +274,28 @@ interface CategoryTranslationEntry {
 const INDUSTRIAL_CATEGORY_LEXICON: CategoryTranslationEntry[] = [
   {
     matchPatterns: [/阀门|球阀|蝶阀|闸阀|截止阀|valve|ball valve|butterfly valve|armaturen/i],
-    english: ["industrial ball valve", "butterfly valve", "process valve", "stainless steel valve"],
-    de: ["Industriearmaturen", "Kugelhahn", "Armaturen", "Prozessventile", "Absperrklappe", "Ventile"],
+    english: [
+      "industrial valve",
+      "ball valve manufacturer",
+      "butterfly valve",
+      "process control valve",
+      "safety relief valve",
+      "valve distributor Germany",
+    ],
+    de: [
+      "Industriearmaturen",
+      "Armaturen",
+      "Kugelhahn",
+      "Ventiltechnik",
+      "Prozessventile",
+      "Absperrklappe",
+      "Sicherheitsventil",
+      "Regelventil",
+      "Armaturenbau",
+      "Armaturenhandel",
+      "Fluidtechnik",
+      "Rohrleitungsbau",
+    ],
     fr: ["robinetterie industrielle", "vanne à boisseau sphérique", "vanne papillon", "vannes industrielles"],
     nl: ["industriële afsluiters", "kogelkraan", "vlinderklep", "procesafsluiters"],
     it: ["valvole industriali", "valvola a sfera", "valvola a farfalla"],
@@ -571,7 +591,7 @@ export async function expandMultilingualQueryPack(
       ]
         .filter(Boolean)
         .join(" "),
-      nativeTerms: nativeTerms.slice(0, 3),
+      nativeTerms: nativeTerms.length >= 6 ? nativeTerms.slice(3, 6) : nativeTerms.slice(0, 3),
       channelAnchors: country.buyerChannels.distributorWholesaler,
       negativeOperators: negativeOps,
     },
@@ -589,7 +609,7 @@ export async function expandMultilingualQueryPack(
       ]
         .filter(Boolean)
         .join(" "),
-      nativeTerms: nativeTerms.slice(0, 4),
+      nativeTerms: nativeTerms.length >= 9 ? nativeTerms.slice(6, 9) : nativeTerms.slice(0, 4),
       channelAnchors: country.buyerChannels.epcSystem,
       negativeOperators: negativeOps,
     },
@@ -607,7 +627,7 @@ export async function expandMultilingualQueryPack(
       ]
         .filter(Boolean)
         .join(" "),
-      nativeTerms: englishTerms.slice(0, 2),
+      nativeTerms: englishTerms.slice(0, 4),
       channelAnchors: ["distributor", "stockist", "importer"],
       negativeOperators: negativeOps,
     },
@@ -617,7 +637,7 @@ export async function expandMultilingualQueryPack(
       language: country.primaryLanguage,
       channel: "map",
       query: `${primaryNative} ${country.buyerChannels.distributorWholesaler[0] ?? "distributor"} ${country.industrialClusters[0] ?? country.countryNameLocal}`,
-      nativeTerms: [primaryNative],
+      nativeTerms: nativeTerms.length >= 10 ? nativeTerms.slice(9, 12) : nativeTerms.slice(0, 3),
       channelAnchors: country.buyerChannels.distributorWholesaler.slice(0, 2),
       negativeOperators: [],
       regionHint: country.industrialClusters.join(", "),

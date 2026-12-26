@@ -170,6 +170,7 @@ export const Stage1FilterResultSchema = z.object({
   pdfUrls: z.array(z.string()).default([]),
   judgeMode: z.enum(["rule_guard", "fast_llm", "heuristic"]).default("heuristic"),
   costUsd: z.number().nonnegative().default(0),
+  tokensUsed: z.number().int().nonnegative().default(0),
 });
 export type Stage1FilterResult = z.infer<typeof Stage1FilterResultSchema>;
 
@@ -200,6 +201,7 @@ export const Stage2QualificationSchema = z.object({
   disqualifyReason: z.string().optional(),
   judgeMode: z.enum(["deep_llm", "pi_agent", "heuristic"]).default("heuristic"),
   costUsd: z.number().nonnegative().default(0),
+  tokensUsed: z.number().int().nonnegative().default(0),
   updatedAt: z.string().datetime(),
 });
 export type Stage2Qualification = z.infer<typeof Stage2QualificationSchema>;
@@ -230,12 +232,16 @@ export const HunterFunnelStatsSchema = z.object({
   cacheHits: z.number().int().nonnegative().default(0),
   deadKilled: z.number().int().nonnegative().default(0),
   peersCut: z.number().int().nonnegative().default(0),
+  retailOrDirectoryCut: z.number().int().nonnegative().default(0),
   escalatedJs: z.number().int().nonnegative().default(0),
   qualifiedA: z.number().int().nonnegative().default(0),
   qualifiedB: z.number().int().nonnegative().default(0),
   qualifiedC: z.number().int().nonnegative().default(0),
   disqualifiedD: z.number().int().nonnegative().default(0),
   dmuVerified: z.number().int().nonnegative().default(0),
+  dmuGreenCount: z.number().int().nonnegative().default(0),
+  dmuYellowCount: z.number().int().nonnegative().default(0),
+  tokensUsed: z.number().int().nonnegative().default(0),
   spentUsd: z.number().nonnegative().default(0),
 });
 export type HunterFunnelStats = z.infer<typeof HunterFunnelStatsSchema>;

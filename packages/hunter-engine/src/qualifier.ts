@@ -141,6 +141,11 @@ const B2C_RETAIL_PATTERNS = [
 
 const DIRECTORY_NOISE_PATTERNS = [
   /\b(business\s+directory|supplier\s+directory|find\s+\d+\+?\s+suppliers|firmenverzeichnis|branchenbuch|lieferantenverzeichnis|compare\s+quotes\s+from\s+suppliers)\b/i,
+  /\b(fachverband|branchenverband|industrieverband|trade\s+association|comit[eé]\s+europ[eé]en|e\.v\.\s+verband|weltleitmesse|trade\s+fair\s+organizer)\b/i,
+];
+
+const SANITARY_DOMESTIC_FAUCET_PATTERNS = [
+  /\b(badarmaturen|sanit[aä]rarmaturen|k[uü]chenarmaturen|duschsystem|waschtischarmatur|brausebatterie|bathroom\s+faucet|kitchen\s+faucet|shower\s+mixer)\b/i,
 ];
 
 const BUYER_POSITIVE_SIGNALS = [
@@ -312,6 +317,7 @@ export async function runStage1FastFilter(options: Stage1Options): Promise<Stage
           pdfUrls: crawl.pdfLinks,
           judgeMode: "fast_llm",
           costUsd: res.costUsd ?? 0.0004,
+          tokensUsed: (res.inputTokens ?? 0) + (res.outputTokens ?? 0),
         });
       }
     } catch {
@@ -367,7 +373,29 @@ function detectDeterministicNoise(
       rootDomain: crawl.rootDomain,
       decision: "reject",
       reasonCode: "directory_noise",
-      reasonText: "识别为 B2B 黄页/企业名录聚合站，非独立实体买家官网",
+      reasonText: "识别为 B2B 黄页/行业协会/展会聚合站，非独立实体采购买家官网",
+      confidence: 90,
+      spaDetected: false,
+      pdfUrls: [],
+      judgeMode: "rule_guard",
+      costUsd: 0,
+    });
+  }
+
+  // Sanitary/bathroom faucet exclusion for industrial valve runs (ICP Rule Patch from D2.5)
+  const isIndustrialValveQuery = /阀门|valve|armaturen|kugelhahn|ventil/i.test(context.config.category);
+  const isSanitaryOnly =
+    isIndustrialValveQuery &&
+    SANITARY_DOMESTIC_FAUCET_PATTERNS.some((re) => re.test(text)) &&
+    !/\b(industriearmaturen|prozessventil|kugelhahn|absperrklappe|sicherheitsventil|regelventil|pn16|pn40|api\s*6d|din\s*en|ped\s*2014)\b/i.test(
+      text,
+    );
+  if (isSanitaryOnly) {
+    return Stage1FilterResultSchema.parse({
+      rootDomain: crawl.rootDomain,
+      decision: "reject",
+      reasonCode: "irrelevant_category",
+      reasonText: "识别为民用厨卫/卫浴水龙头品牌（Badarmaturen/Sanitär），非工业流程阀门采购商",
       confidence: 90,
       spaDetected: false,
       pdfUrls: [],
@@ -571,6 +599,7 @@ async function tryStage2WithLlm(options: Stage2Options): Promise<Stage2Qualifica
   });
 
   let totalCost = 0;
+  let totalTokens = 0;
 
   const attemptOnce = async (promptText: string) => {
     const res = options.llmCompleter
@@ -589,6 +618,7 @@ async function tryStage2WithLlm(options: Stage2Options): Promise<Stage2Qualifica
           signal: options.signal,
         });
     totalCost += res.costUsd ?? 0.002;
+    totalTokens += (res.inputTokens ?? 0) + (res.outputTokens ?? 0);
     return parseLooseJson(res.text);
   };
 
@@ -670,6 +700,7 @@ async function tryStage2WithLlm(options: Stage2Options): Promise<Stage2Qualifica
             : undefined,
       judgeMode: "deep_llm",
       costUsd: Number(totalCost.toFixed(5)),
+      tokensUsed: totalTokens,
       updatedAt: new Date().toISOString(),
     });
   } catch {

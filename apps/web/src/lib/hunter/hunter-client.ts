@@ -106,6 +106,136 @@ export function savePersistedHunterSession(snapshot: RunSessionSnapshot): void {
    Shared identically by both Real Backend SSE and Built-in Live Demo Stream!
    ========================================================================== */
 
+const BACKEND_CHANNEL_TIER_MAP: Record<
+  string,
+  { tier: QualifiedBuyerCard["channelTier"]; label: string }
+> = {
+  brand_owner: { tier: "brand_owner", label: "工业品牌商" },
+  private_label_oem: { tier: "oem_private_label", label: "贴牌 / OEM 品牌" },
+  importer: { tier: "distributor", label: "工业进口商" },
+  regional_distributor: { tier: "distributor", label: "区域分销商" },
+  wholesaler_stockist: { tier: "wholesaler", label: "工业批发库存商" },
+  tier1_2_oem: { tier: "tier1_mfg", label: "Tier-1/2 装备整机厂" },
+  epc_contractor: { tier: "epc", label: "EPC / 工程总包商" },
+};
+
+function normalizeBackendBuyerPayload(
+  p: Record<string, unknown>,
+  ts: string,
+  config: HunterRunConfig
+): QualifiedBuyerCard | undefined {
+  const domain = typeof p.domain === "string" ? p.domain : "";
+  if (!domain) return undefined;
+  const rawChannel = String(p.channelTier ?? "regional_distributor");
+  const mappedChannel = BACKEND_CHANNEL_TIER_MAP[rawChannel] ?? {
+    tier: "distributor" as const,
+    label: "工业采购商",
+  };
+  const rawScores = (p.scores as Record<string, unknown> | undefined) ?? {};
+  const total = Number(rawScores.total ?? p.totalScore ?? 70);
+  const rawClaims = Array.isArray(p.evidenceClaims) ? p.evidenceClaims : [];
+  const evidenceClaims = rawClaims.map((c, idx) => {
+    const obj = (c ?? {}) as Record<string, unknown>;
+    return {
+      id: `ev-${domain}-${idx + 1}`,
+      field: (obj.field as QualifiedBuyerCard["evidenceClaims"][number]["field"]) ?? "product_fit",
+      claim: String(obj.claim ?? "官网实证"),
+      sourceUrl: String(obj.sourceUrl ?? `https://${domain}`),
+      cachedPagePath: String(obj.cachedPagePath ?? `companies/${domain}/pages/home.md`),
+      rawExcerpt: String(obj.rawExcerpt ?? ""),
+      verifiedInCache: Boolean(obj.verifiedInCache ?? true),
+    };
+  });
+  const rawFetchMode = String(p.fetchMode ?? "local_http_only");
+  const fetchMode: QualifiedBuyerCard["fetchMode"] =
+    rawFetchMode === "escalated_tiny_agent"
+      ? "escalated_tiny_agent"
+      : rawFetchMode === "cloud_fetch_fallback"
+        ? "tiny_fetch_only"
+        : "http_3page_free";
+
+  return {
+    domain,
+    companyName: String(p.companyName ?? domain),
+    legalName: typeof p.legalName === "string" ? p.legalName : undefined,
+    countryCode: String(p.countryCode ?? config.targetCountry),
+    tradeBloc: config.targetBloc,
+    websiteUrl: `https://${domain}`,
+    channelTier: mappedChannel.tier,
+    channelTierLabel: mappedChannel.label,
+    tier: p.tier === "A" ? "A" : "B",
+    scores: {
+      categoryFit: Number(rawScores.categoryFit ?? total),
+      oemPotential: Number(rawScores.oemPotential ?? total),
+      volumeSignal: Number(rawScores.volumeSignal ?? total),
+      dmuReachability: Number(rawScores.dmuReachability ?? 60),
+      total,
+    },
+    scaleLabel: String(p.scaleLabel ?? "B2B 工业实体采购商"),
+    shippingMode: "FCL 20GP",
+    oemSignals: Array.isArray(p.oemSignals) ? (p.oemSignals as string[]) : [],
+    certifications: Array.isArray(p.certifications) ? (p.certifications as string[]) : [],
+    vatNumber: typeof p.vatNumber === "string" ? p.vatNumber : undefined,
+    icebreakerLine: String(p.icebreakerLine ?? "已提取官网业务实证，待 A3 补齐 DMU 后生成破冰切入点。"),
+    fetchMode,
+    cacheHit: Boolean(p.cacheHit),
+    evidenceClaims,
+    dmuStatus: "verifying",
+    contacts: [],
+    qualifiedAt: ts,
+  };
+}
+
+function normalizeDmuContactPayload(
+  raw: unknown,
+  domain: string,
+  idx: number,
+  ts: string
+): QualifiedBuyerCard["contacts"][number] | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  const fullName = String(obj.fullName ?? "");
+  if (!fullName) return null;
+  const ver = (obj.verification as Record<string, unknown> | undefined) ?? {};
+  const ev = (obj.evidence as Record<string, unknown> | undefined) ?? {};
+  return {
+    id: String(obj.id ?? `dmu-${domain}-${idx + 1}`),
+    fullName,
+    title: String(obj.title ?? "Decision Maker"),
+    localizedTitle: typeof obj.localizedTitle === "string" ? obj.localizedTitle : undefined,
+    roleWeight: Number(obj.roleWeight ?? 0.8),
+    email: String(obj.email ?? ""),
+    isRoleAccount: Boolean(obj.isRoleAccount ?? false),
+    linkedinUrl: typeof obj.linkedinUrl === "string" ? obj.linkedinUrl : undefined,
+    phone: typeof obj.phone === "string" ? obj.phone : undefined,
+    discoveryLayer:
+      (obj.discoveryLayer as QualifiedBuyerCard["contacts"][number]["discoveryLayer"]) ??
+      "L1_website_statutory",
+    evidence: {
+      sourceUrl: String(ev.sourceUrl ?? `https://${domain}/impressum`),
+      rawExcerpt: String(ev.rawExcerpt ?? `${fullName} · ${String(obj.title ?? "")}`),
+      patternSampleEmail:
+        typeof ev.patternSampleEmail === "string" ? ev.patternSampleEmail : undefined,
+    },
+    verification: {
+      syntaxOk: Boolean(ver.syntaxOk ?? true),
+      disposable: Boolean(ver.disposable ?? false),
+      mxValid: Boolean(ver.mxValid ?? true),
+      mxHost: typeof ver.mxHost === "string" ? ver.mxHost : undefined,
+      spfValid: Boolean(ver.spfValid ?? false),
+      dmarcValid: Boolean(ver.dmarcValid ?? false),
+      smtpStatus:
+        (ver.smtpStatus as QualifiedBuyerCard["contacts"][number]["verification"]["smtpStatus"]) ??
+        "skipped",
+      byokVerified: Boolean(ver.byokVerified ?? false),
+      checkedAt: String(ver.checkedAt ?? ts),
+    },
+    confidence: Number(obj.confidence ?? 60),
+    releaseGate:
+      (obj.releaseGate as QualifiedBuyerCard["contacts"][number]["releaseGate"]) ?? "yellow_review",
+  };
+}
+
 export function applyHunterSseEvent(
   prev: RunSessionSnapshot,
   env: HunterSseEnvelope
@@ -189,20 +319,31 @@ export function applyHunterSseEvent(
     }
 
     case "funnel.stats": {
+      const escalated =
+        typeof p.escalatedTinyAgent === "number"
+          ? p.escalatedTinyAgent
+          : typeof p.escalatedJs === "number"
+            ? p.escalatedJs
+            : prev.funnel.escalatedTinyAgent;
+      const scanned = typeof p.scanned === "number" ? p.scanned : prev.funnel.scanned;
+      const cacheHits = typeof p.cacheHits === "number" ? p.cacheHits : prev.funnel.cacheHits;
+      const computedSavedPct =
+        typeof p.cacheSavedPct === "number"
+          ? p.cacheSavedPct
+          : scanned > 0
+            ? Math.min(85, Math.round((cacheHits / Math.max(1, scanned)) * 100))
+            : prev.funnel.cacheSavedPct;
       next.funnel = {
         ...prev.funnel,
-        scanned: typeof p.scanned === "number" ? p.scanned : prev.funnel.scanned,
-        cacheHits: typeof p.cacheHits === "number" ? p.cacheHits : prev.funnel.cacheHits,
+        scanned,
+        cacheHits,
         deadKilled: typeof p.deadKilled === "number" ? p.deadKilled : prev.funnel.deadKilled,
         peersCut: typeof p.peersCut === "number" ? p.peersCut : prev.funnel.peersCut,
         retailOrDirectoryCut:
           typeof p.retailOrDirectoryCut === "number"
             ? p.retailOrDirectoryCut
             : prev.funnel.retailOrDirectoryCut,
-        escalatedTinyAgent:
-          typeof p.escalatedTinyAgent === "number"
-            ? p.escalatedTinyAgent
-            : prev.funnel.escalatedTinyAgent,
+        escalatedTinyAgent: escalated,
         qualifiedA: typeof p.qualifiedA === "number" ? p.qualifiedA : prev.funnel.qualifiedA,
         qualifiedB: typeof p.qualifiedB === "number" ? p.qualifiedB : prev.funnel.qualifiedB,
         dmuGreenCount:
@@ -210,8 +351,7 @@ export function applyHunterSseEvent(
         dmuYellowCount:
           typeof p.dmuYellowCount === "number" ? p.dmuYellowCount : prev.funnel.dmuYellowCount,
         spentUsd: typeof p.spentUsd === "number" ? p.spentUsd : prev.funnel.spentUsd,
-        cacheSavedPct:
-          typeof p.cacheSavedPct === "number" ? p.cacheSavedPct : prev.funnel.cacheSavedPct,
+        cacheSavedPct: computedSavedPct,
         elapsedSec: typeof p.elapsedSec === "number" ? p.elapsedSec : prev.funnel.elapsedSec,
       };
       return next;
@@ -336,13 +476,27 @@ export function applyHunterSseEvent(
     }
 
     case "domain.eliminated": {
+      const rawStage = String(p.stage ?? "s1_fast_filter");
+      const stage: EliminatedDomainItem["stage"] =
+        rawStage === "step0_cache"
+          ? "step0_cache"
+          : rawStage === "guard" || rawStage === "guard_5s"
+            ? "guard_5s"
+            : "s1_fast_filter";
+      const rawReason = String(p.reasonCode ?? "peer_factory");
+      const reasonCode: EliminatedDomainItem["reasonCode"] =
+        rawReason === "directory_noise"
+          ? "directory_yellowpage"
+          : rawReason === "dns_failed" || rawReason === "parked_domain"
+            ? "dead_or_blocked"
+            : (rawReason as EliminatedDomainItem["reasonCode"]);
       const item: EliminatedDomainItem = {
         id: `elim-${env.seq}`,
         seq: env.seq,
         domain: String(p.domain ?? ""),
         companyHint: typeof p.companyHint === "string" ? p.companyHint : undefined,
-        stage: (p.stage as EliminatedDomainItem["stage"]) ?? "s1_fast_filter",
-        reasonCode: (p.reasonCode as EliminatedDomainItem["reasonCode"]) ?? "peer_factory",
+        stage,
+        reasonCode,
         reasonText: String(p.reasonText ?? "命中淘汰规则"),
         latencyMs: Number(p.latencyMs ?? 520),
         cacheHit: Boolean(p.cacheHit),
@@ -370,7 +524,7 @@ export function applyHunterSseEvent(
     }
 
     case "buyer.qualified": {
-      const buyer = p.buyer as QualifiedBuyerCard | undefined;
+      const buyer = (p.buyer as QualifiedBuyerCard | undefined) ?? normalizeBackendBuyerPayload(p, env.ts, prev.config);
       if (buyer) {
         const existsIdx = prev.buyers.findIndex((b) => b.domain === buyer.domain);
         if (existsIdx >= 0) {
@@ -400,8 +554,13 @@ export function applyHunterSseEvent(
 
     case "dmu.verified": {
       const domain = String(p.domain ?? "");
-      const contacts = (p.contacts as QualifiedBuyerCard["contacts"]) ?? [];
-      const topDmu = (p.topDmu as QualifiedBuyerCard["topDmu"]) ?? contacts[0];
+      const rawContacts = Array.isArray(p.contacts) ? p.contacts : [];
+      const contacts = rawContacts
+        .map((c, idx) => normalizeDmuContactPayload(c, domain, idx, env.ts))
+        .filter((c): c is QualifiedBuyerCard["contacts"][number] => c !== null);
+      const topDmu =
+        (p.topDmu ? normalizeDmuContactPayload(p.topDmu, domain, 0, env.ts) : undefined) ??
+        contacts[0];
       const updatedDmuScore =
         typeof p.dmuReachability === "number" ? p.dmuReachability : undefined;
 
@@ -1067,13 +1226,14 @@ export class HunterRunController {
           credentials: "include",
           body: JSON.stringify({
             category: config.category,
-            targetCountry: config.targetCountry,
-            targetBloc: config.targetBloc,
+            countryCode: config.targetCountry,
+            tradeBloc: config.targetBloc,
             targetCount: config.targetCount,
             budgetUsd: config.budgetUsd,
-            routingMode: config.routingMode,
-            queryPack: config.queryPack.filter((q) => q.enabled),
-            negativeOperators: config.negativeOperators,
+            routingMode:
+              config.routingMode === "commercial_fast_hosted"
+                ? "commercial_fast"
+                : "free_oss_first",
           }),
         });
         if (res.ok) {

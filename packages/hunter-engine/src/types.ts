@@ -133,16 +133,50 @@ export type CustomLlmCompleter = (params: {
  * Clean seam for D2.2 (wt-contact-score) A3 DMU & Email Verification hook.
  * When D2.5 merges D2.1 + D2.2, D2.2 simply passes its A3 enricher here!
  */
-export interface DmuEnricherResult {
-  topDmu?: {
-    fullName: string;
-    title: string;
-    email?: string;
-    confidence: number;
-    releaseGate: "green_auto" | "yellow_review" | "red_blocked";
+export interface DmuEnrichedContactBrief {
+  id: string;
+  fullName: string;
+  title: string;
+  email?: string;
+  isRoleAccount?: boolean;
+  roleWeight?: number;
+  linkedinUrl?: string;
+  phone?: string;
+  discoveryLayer?: string;
+  confidence: number;
+  releaseGate: "green_auto" | "yellow_review" | "red_blocked";
+  evidence?: {
+    sourceUrl: string;
+    rawExcerpt: string;
+    patternSampleEmail?: string;
   };
+  verification?: {
+    syntaxOk: boolean;
+    disposable: boolean;
+    mxValid: boolean;
+    mxHost?: string;
+    spfValid: boolean;
+    dmarcValid: boolean;
+    smtpStatus: string;
+    byokVerified: boolean;
+    checkedAt: string;
+  };
+}
+
+export interface DmuEnricherResult {
+  topDmu?: DmuEnrichedContactBrief;
+  contacts?: DmuEnrichedContactBrief[];
   totalContacts: number;
+  gateSummary?: {
+    greenAuto: number;
+    yellowReview: number;
+    redBlocked: number;
+    noEmailClues: number;
+  };
+  dmuReachability?: number;
+  updatedIcebreaker?: string;
   costUsd?: number;
+  tokensUsed?: number;
 }
 
 export type A3DmuEnricherHook = (params: {
@@ -187,7 +221,11 @@ export interface DomainPipelineOutcome {
   stage1?: Stage1FilterResult;
   stage2?: Stage2Qualification;
   account?: AccountProfile;
+  dmuVerified?: boolean;
+  dmuGreenCount?: number;
+  dmuYellowCount?: number;
   costUsd: number;
+  tokensUsed?: number;
   cacheHits: number;
   latencyMs: number;
 }

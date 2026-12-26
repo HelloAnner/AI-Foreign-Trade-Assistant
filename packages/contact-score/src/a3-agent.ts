@@ -24,7 +24,7 @@ import {
   resolveCountryLanguage,
   resolveCountryTimezone,
 } from "./dmu-dictionary.js";
-import { EmailVerifierService } from "./email-verifier.js";
+import { defaultDnsMxResolver, EmailVerifierService } from "./email-verifier.js";
 import { extractWebsiteLeads } from "./website-extractor.js";
 import { OpenRegistryLookupService } from "./registry-adapters.js";
 import { PublicDmuSearchAdapter, type PublicSearchFn } from "./public-search-adapter.js";
@@ -753,8 +753,67 @@ export class ContactScoreEngine {
     const now = new Date().toISOString();
     const enrichedMap = new Map<string, EnrichedDmuContact>();
 
+    // Lazy domain-level G2 MX/SPF/DMARC probe for contacts without published email or contact-form-only enterprises
+    let domainMxPromise: Promise<Awaited<ReturnType<typeof defaultDnsMxResolver>>> | null = null;
+    const getDomainMx = () => {
+      if (!domainMxPromise) {
+        domainMxPromise = defaultDnsMxResolver(rootDomain).catch(() => ({
+          mxOk: false,
+          mxHosts: [],
+          hasSpf: false,
+          hasDmarc: false,
+        }));
+      }
+      return domainMxPromise;
+    };
+
+    const buildDomainMxVerification = async (): Promise<EmailVerifyResult> => {
+      const dnsRes = await getDomainMx();
+      return {
+        email: "",
+        emailNormalized: "",
+        domain: rootDomain,
+        discoveryLevel: "L1_legal_page",
+        g1SyntaxOk: false,
+        isDisposable: false,
+        roleKind: "generic_role",
+        isRoleBased: true,
+        g2MxOk: dnsRes.mxOk,
+        mxHosts: dnsRes.mxHosts,
+        hasSpf: dnsRes.hasSpf,
+        hasDmarc: dnsRes.hasDmarc,
+        mxCacheHit: false,
+        g3SmtpChecked: false,
+        smtpStatus: "skipped",
+        smtpDeliverable: "skipped",
+        isCatchAll: false,
+        byokVerified: false,
+        confidenceScore: 0,
+        gateDecision: "hard_blocked",
+        releaseGate: "red_blocked",
+        breakdown: {
+          baseLayerScore: 0,
+          smtpDelta: 0,
+          catchAllPenalty: 0,
+          rolePenalty: 0,
+          byokBonus: 0,
+          shortCircuited: true,
+          shortCircuitReason: dnsRes.mxOk
+            ? `官网采用表单/未公开个人邮箱，已完成域名 G2 MX/SPF/DMARC 验活（MX=${dnsRes.mxHosts[0] ?? "valid"}），禁止盲发`
+            : "未公开邮箱且无有效 MX 记录，禁止发信",
+          formulaSummary: "Domain G2 MX probe only (no published email -> hard_blocked)",
+        },
+        blockReasons: ["未公开直达邮箱（已标注域名 MX 验活状态，建议通过官网联系页或补齐 L3 DMU）"],
+        verifiedAt: now,
+      };
+    };
+
     for (const c of candidates) {
-      const verification = await verifyCandidateEmail(c);
+      const verification = c.email
+        ? await verifyCandidateEmail(c)
+        : pages.length > 0
+          ? await buildDomainMxVerification()
+          : undefined;
       const isGenericInbox =
         verification?.roleKind === "generic_role" ||
         /^Company Inbox\s*\(/i.test(c.fullName);
@@ -805,6 +864,35 @@ export class ContactScoreEngine {
           });
         }
       }
+    }
+
+    // If website uses contact forms only (0 plain emails & 0 named persons extracted), record honest Domain G2 MX verification
+    if (enrichedMap.size === 0 && pages.length > 0) {
+      const contactPage =
+        pages.find((p) => /contact|kontakt|impressum|legal/i.test(`${p.slug} ${p.url}`)) ?? pages[0]!;
+      const domainVerification = await buildDomainMxVerification();
+      const roleInfo = classifyMultilingualDmuTitle("Corporate Contact Portal", channelTier, true);
+      enrichedMap.set(`portal:${rootDomain}`, EnrichedDmuContactSchema.parse({
+        id: `dmu_${crypto.createHash("sha1").update(`${rootDomain}:portal`).digest("hex").slice(0, 12)}`,
+        rootDomain,
+        fullName: `Corporate Contact Portal (${rootDomain})`,
+        title: "Official Web Contact / Impressum Portal",
+        normalizedRole: roleInfo.normalizedRole,
+        dmuPriority: roleInfo.dmuPriority,
+        roleWeight: roleInfo.roleWeight,
+        dmuScore: roleInfo.dmuScore,
+        discoveryLevel: "L1_legal_page",
+        evidence: {
+          sourceUrl: contactPage.url,
+          rawExcerpt: `官网未公开明文邮箱（表单联系），已完成 G2 域名 MX(${domainVerification.g2MxOk ? domainVerification.mxHosts[0] ?? "OK" : "NONE"})/SPF(${domainVerification.hasSpf})/DMARC(${domainVerification.hasDmarc}) 验活`,
+          verifiedInSource: true,
+        },
+        verification: domainVerification,
+        language,
+        timezone,
+        createdAt: now,
+        updatedAt: now,
+      }));
     }
 
     // If a person has BOTH an email-less entry and an email entry (e.g. from L4), drop the redundant email-less duplicate

@@ -192,6 +192,8 @@ export interface SearchDiscoveryResult {
 export class MultiSourceSearchRouter {
   private readonly fetchImpl: typeof fetch;
   private lastDdgCallMs = 0;
+  private lastOsmCallMs = 0;
+  private lastWikiCallMs = 0;
 
   constructor(private readonly options: SearchRouterOptions) {
     this.fetchImpl = options.fetchFn ?? fetch;
@@ -243,11 +245,11 @@ export class MultiSourceSearchRouter {
       extraBlacklist,
     });
 
-    // Adaptive Round 2 expansion if round-1 yielded fewer than min(30, targetCount) unique domains
+    // Adaptive Round 2 expansion if round-1 yielded fewer than targetCount unique domains
     let round2Triggered = false;
     if (
       (!params.seedDomains || params.seedDomains.length === 0) &&
-      ranked.length < Math.min(30, params.targetCount) &&
+      ranked.length < params.targetCount &&
       !params.signal?.aborted
     ) {
       const round2Slot = buildAdaptiveRound2Query({
@@ -406,7 +408,7 @@ export class MultiSourceSearchRouter {
     // Production provider chain according to routingMode
     const chain = await this.resolveProviderChain(slot.channel);
     let finalHits: RawSearchHit[] = [];
-    let usedProvider = "none";
+    const usedProviders: string[] = [];
     let costUsd = 0;
 
     for (const candidate of chain) {
@@ -414,20 +416,26 @@ export class MultiSourceSearchRouter {
       try {
         const out = await this.callProvider(candidate, slot, maxResults, signal);
         if (out.hits.length > 0) {
-          finalHits = out.hits.map((h, i) => ({
-            ...h,
-            provider: candidate.label,
-            slotId: slot.slotId,
-            rank: i + 1,
-          }));
-          usedProvider = candidate.label;
-          costUsd = out.costUsd;
-          break;
+          const offset = finalHits.length;
+          finalHits.push(
+            ...out.hits.map((h, i) => ({
+              ...h,
+              provider: candidate.label,
+              slotId: slot.slotId,
+              rank: offset + i + 1,
+            })),
+          );
+          usedProviders.push(candidate.label);
+          costUsd += out.costUsd;
+          if (finalHits.length >= maxResults) {
+            break;
+          }
         }
       } catch {
         // Failover to next provider in chain
       }
     }
+    const usedProvider = usedProviders.join("+") || "none";
 
     if (finalHits.length > 0) {
       await this.options.cache.setSearch(
@@ -494,6 +502,12 @@ export class MultiSourceSearchRouter {
     // DuckDuckGo HTML Lite (zero-key cold-start)
     freeTier.push({ kind: "duckduckgo", label: "duckduckgo_lite" });
 
+    // Zero-key Open Data Fallbacks (OSM Nominatim + Wikipedia/Wikidata P856 Official Sites)
+    if (channel !== "map") {
+      freeTier.push({ kind: "osm_overpass", label: "osm_nominatim" });
+    }
+    freeTier.push({ kind: "wikidata_enterprise", label: "wikidata_enterprise" });
+
     // Commercial / free-tier API key providers (from vault or env)
     const addCommercial = (kind: string, envKey?: string, baseUrl?: string) => {
       const fromVault = configured.find((c) => c.kind === kind);
@@ -526,7 +540,9 @@ export class MultiSourceSearchRouter {
     signal?: AbortSignal,
   ): Promise<{ hits: Array<{ title: string; url: string; snippet: string }>; costUsd: number }> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8_000);
+    const timeoutMs =
+      provider.kind === "osm_overpass" || provider.kind === "wikidata_enterprise" ? 16_000 : 8_000;
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     const onParent = () => controller.abort();
     signal?.addEventListener("abort", onParent, { once: true });
 
@@ -578,32 +594,150 @@ export class MultiSourceSearchRouter {
       }
 
       if (provider.kind === "osm_overpass") {
-        const url = new URL("https://nominatim.openstreetmap.org/search");
-        url.searchParams.set("q", slot.query);
-        url.searchParams.set("format", "jsonv2");
-        url.searchParams.set("extratags", "1");
-        url.searchParams.set("limit", String(Math.min(25, maxResults)));
-        const res = await this.fetchImpl(url.toString(), {
-          headers: { "user-agent": "FTA-Hunter-Engine/1.0 (+https://example.local)" },
-          signal: controller.signal,
-        });
-        if (!res.ok) throw new Error(`OSM HTTP ${res.status}`);
-        const rows = (await res.json()) as Array<{
-          display_name?: string;
-          extratags?: { website?: string; "contact:website"?: string };
-        }>;
+        // Clean native terms for Nominatim (strip boolean operators & -site: filters)
+        const cc = mapLangToCountryCodes(slot.language, slot.regionHint);
+        const rawTerms =
+          slot.nativeTerms.length > 0
+            ? slot.nativeTerms.slice(0, 3)
+            : [cleanQueryForOpenApi(slot.query)];
         const hits: Array<{ title: string; url: string; snippet: string }> = [];
-        for (const row of rows) {
-          const site = row.extratags?.website || row.extratags?.["contact:website"];
-          if (site && /^https?:\/\//i.test(site)) {
-            hits.push({
-              title: row.display_name?.split(",")[0] ?? site,
-              url: site,
-              snippet: row.display_name ?? "",
-            });
+        const seenHost = new Set<string>();
+
+        for (const term of rawTerms) {
+          if (signal?.aborted) break;
+          const elapsed = Date.now() - this.lastOsmCallMs;
+          if (elapsed < 1080) {
+            await new Promise((r) => setTimeout(r, 1080 - elapsed));
+          }
+          this.lastOsmCallMs = Date.now();
+
+          const url = new URL("https://nominatim.openstreetmap.org/search");
+          url.searchParams.set("q", term);
+          url.searchParams.set("format", "jsonv2");
+          url.searchParams.set("extratags", "1");
+          url.searchParams.set("limit", String(Math.min(40, maxResults)));
+          if (cc) url.searchParams.set("countrycodes", cc);
+
+          const res = await this.fetchImpl(url.toString(), {
+            headers: { "user-agent": "FTA-Hunter-Engine/1.0 (+https://tradepilot.local)" },
+            signal: controller.signal,
+          });
+          if (!res.ok) continue;
+          const rows = (await res.json()) as Array<{
+            display_name?: string;
+            extratags?: { website?: string; "contact:website"?: string };
+          }>;
+          for (const row of rows) {
+            const site = row.extratags?.website || row.extratags?.["contact:website"];
+            if (site && /^https?:\/\//i.test(site)) {
+              const host = normalizeRootDomain(site);
+              if (host && !seenHost.has(host)) {
+                seenHost.add(host);
+                hits.push({
+                  title: row.display_name?.split(",")[0] ?? site,
+                  url: site,
+                  snippet: row.display_name ?? "",
+                });
+              }
+            }
+          }
+          if (hits.length >= maxResults) break;
+        }
+        return { hits: hits.slice(0, maxResults), costUsd: 0 };
+      }
+
+      if (provider.kind === "wikidata_enterprise") {
+        const wikiLang = ["de", "fr", "nl", "it", "es", "ja"].includes(slot.language)
+          ? slot.language
+          : "en";
+        const searchTerms =
+          slot.nativeTerms.length > 0
+            ? slot.nativeTerms.slice(0, 3)
+            : [cleanQueryForOpenApi(slot.query)];
+        const titles = new Set<string>();
+
+        for (const term of searchTerms) {
+          if (signal?.aborted) break;
+          const elapsed = Date.now() - this.lastWikiCallMs;
+          if (elapsed < 350) {
+            await new Promise((r) => setTimeout(r, 350 - elapsed));
+          }
+          this.lastWikiCallMs = Date.now();
+          const searchUrl = `https://${wikiLang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(term)}&format=json&srlimit=20`;
+          const sr = await this.fetchImpl(searchUrl, {
+            headers: { "user-agent": "FTA-Hunter-Engine/1.0 (https://tradepilot.local)" },
+            signal: controller.signal,
+          });
+          if (!sr.ok) continue;
+          const sj = (await sr.json()) as {
+            query?: { search?: Array<{ title?: string }> };
+          };
+          for (const row of sj.query?.search ?? []) {
+            if (row.title) titles.add(row.title);
           }
         }
-        return { hits, costUsd: 0 };
+
+        const titleArr = Array.from(titles).slice(0, 45);
+        if (titleArr.length === 0) return { hits: [], costUsd: 0 };
+
+        const ppUrl = `https://${wikiLang}.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(titleArr.join("|"))}&prop=pageprops&ppprop=wikibase_item&format=json`;
+        const ppr = await this.fetchImpl(ppUrl, {
+          headers: { "user-agent": "FTA-Hunter-Engine/1.0 (https://tradepilot.local)" },
+          signal: controller.signal,
+        });
+        if (!ppr.ok) return { hits: [], costUsd: 0 };
+        const ppj = (await ppr.json()) as {
+          query?: { pages?: Record<string, { pageprops?: { wikibase_item?: string } }> };
+        };
+        const qids = Array.from(
+          new Set(
+            Object.values(ppj.query?.pages ?? {})
+              .map((p) => p.pageprops?.wikibase_item)
+              .filter((x): x is string => Boolean(x)),
+          ),
+        ).slice(0, 45);
+        if (qids.length === 0) return { hits: [], costUsd: 0 };
+
+        const wdUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${qids.join("|")}&props=labels|descriptions|claims&languages=${wikiLang}|en&format=json`;
+        const wdr = await this.fetchImpl(wdUrl, {
+          headers: { "user-agent": "FTA-Hunter-Engine/1.0 (https://tradepilot.local)" },
+          signal: controller.signal,
+        });
+        if (!wdr.ok) return { hits: [], costUsd: 0 };
+        const wdj = (await wdr.json()) as {
+          entities?: Record<
+            string,
+            {
+              labels?: Record<string, { value?: string }>;
+              descriptions?: Record<string, { value?: string }>;
+              claims?: {
+                P31?: Array<{ mainsnak?: { datavalue?: { value?: { id?: string } } } }>;
+                P856?: Array<{ mainsnak?: { datavalue?: { value?: string } } }>;
+              };
+            }
+          >;
+        };
+
+        const GEO_PLACE_QIDS = new Set([
+          "Q515", "Q3957", "Q532", "Q262166", "Q42744322", "Q106658",
+          "Q1221156", "Q486972", "Q6256", "Q3624078", "Q1549591", "Q253019",
+          "Q15284", "Q22865", "Q484170", "Q747074",
+        ]);
+        const hits: Array<{ title: string; url: string; snippet: string }> = [];
+        for (const ent of Object.values(wdj.entities ?? {})) {
+          const p31s = (ent.claims?.P31 ?? [])
+            .map((c) => c.mainsnak?.datavalue?.value?.id)
+            .filter((x): x is string => Boolean(x));
+          if (p31s.some((id) => GEO_PLACE_QIDS.has(id))) continue;
+          const site = ent.claims?.P856?.[0]?.mainsnak?.datavalue?.value;
+          if (!site || !/^https?:\/\//i.test(site)) continue;
+          const label =
+            ent.labels?.[wikiLang]?.value || ent.labels?.en?.value || site;
+          const desc =
+            ent.descriptions?.[wikiLang]?.value || ent.descriptions?.en?.value || "";
+          hits.push({ title: label, url: site, snippet: desc });
+        }
+        return { hits: hits.slice(0, maxResults), costUsd: 0 };
       }
 
       if (provider.kind === "serper" && provider.apiKey) {
@@ -707,6 +841,44 @@ export class MultiSourceSearchRouter {
       signal?.removeEventListener("abort", onParent);
     }
   }
+}
+
+function mapLangToCountryCodes(lang: string, regionHint?: string): string {
+  const hint = (regionHint ?? "").toLowerCase();
+  if (/deutschland|bayern|nrw|baden|nordrhein/i.test(hint)) return "de,at,ch";
+  if (/france|rhône|paris/i.test(hint)) return "fr";
+  if (/nederland|rotterdam/i.test(hint)) return "nl";
+  if (/italia|lombardia/i.test(hint)) return "it";
+  if (/españa|madrid|cataluña/i.test(hint)) return "es";
+  switch (lang) {
+    case "de":
+      return "de,at,ch";
+    case "fr":
+      return "fr,be,ch";
+    case "nl":
+      return "nl,be";
+    case "it":
+      return "it";
+    case "es":
+      return "es,mx";
+    case "ja":
+      return "jp";
+    default:
+      return "";
+  }
+}
+
+function cleanQueryForOpenApi(raw: string): string {
+  return raw
+    .replace(/-site:\S+/gi, " ")
+    .replace(/-[a-z0-9_-]+/gi, " ")
+    .replace(/\b(OR|AND)\b/g, " ")
+    .replace(/[()"']/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(" ")
+    .slice(0, 3)
+    .join(" ");
 }
 
 function mapDdgRegion(lang: string): string {

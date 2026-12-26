@@ -56,7 +56,9 @@ export const IcpProfileSchema = z.object({
       annualImportUsdMin: z.number().nonnegative().optional(),
       annualImportUsdMax: z.number().nonnegative().optional(),
       moqPreference: z.string().default(""),
-      shippingModes: z.array(z.enum(["LCL", "FCL"])).default(["LCL", "FCL"]),
+      shippingModes: z
+        .array(z.enum(["LCL", "FCL", "FCL_20GP", "FCL_40HQ", "AIR", "EXPRESS"]))
+        .default(["LCL", "FCL"]),
       reorderCadence: z.string().default("quarterly"),
     })
     .default({}),

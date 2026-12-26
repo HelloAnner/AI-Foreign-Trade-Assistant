@@ -41,23 +41,25 @@ const LEGAL_COMPANY_NAME_RE =
   /\b([A-ZÄÖÜ][A-Za-zÄÖÜäöüß0-9&.,'\-\s]{2,70}\s(?:GmbH\s*&\s*Co\.?\s*KG|GmbH|AG|KG|OHG|SE|UG|S\.A\.S\.?|SAS|SARL|S\.A\.|Ltd\.?|Limited|PLC|LLC|Inc\.?|Corp\.?|B\.V\.|N\.V\.|S\.r\.l\.|S\.p\.A\.|S\.L\.|K\.K\.))\b/;
 
 // Statutory labeled roles (Impressum / Mentions Légales / Legal / Contact)
+// Supports both inline "Geschäftsführer: Max Mustermann" and heading-newline "### Geschäftsführer\nMax Mustermann"
 const STATUTORY_LABEL_PATTERNS: Array<{ labelRe: RegExp; defaultTitle: string }> = [
   {
     labelRe:
-      /(?:Geschäftsführer(?:in)?|Geschäftsleitung|Vertreten\s+durch|Vertretungsberechtigte(?:r)?\s+Geschäftsführer)\s*[:：]\s*([^\n|;·•]{3,120})/gi,
+      /(?:Geschäftsführer(?:in)?|Geschäftsleitung|Vertreten\s+durch|Vertretungsberechtigte(?:r)?\s+Geschäftsführer)(?:\s*[:：]\s*|\s*\n+\s*)([^\n|;·•]{3,120})/gi,
     defaultTitle: "Geschäftsführer (Managing Director)",
   },
   {
-    labelRe: /(?:Vorstand|Inhaber(?:in)?|Geschäftsführender\s+Gesellschafter)\s*[:：]\s*([^\n|;·•]{3,120})/gi,
+    labelRe:
+      /(?:Vorstand|Inhaber(?:in)?|Geschäftsführender\s+Gesellschafter)(?:\s*[:：]\s*|\s*\n+\s*)([^\n|;·•]{3,120})/gi,
     defaultTitle: "Inhaber / Managing Director",
   },
   {
-    labelRe: /(?:Prokura|Prokurist(?:in)?)\s*[:：]\s*([^\n|;·•]{3,120})/gi,
+    labelRe: /(?:Prokura|Prokurist(?:in)?)(?:\s*[:：]\s*|\s*\n+\s*)([^\n|;·•]{3,120})/gi,
     defaultTitle: "Prokurist (Authorized Officer)",
   },
   {
     labelRe:
-      /(?:Einkaufsleiter(?:in)?|Leiter(?:in)?\s+Einkauf|Leiter(?:in)?\s+Beschaffung|Ansprechpartner\s+Einkauf|Einkauf\s*\/\s*Beschaffung)\s*[:：]\s*([^\n|;·•]{3,120})/gi,
+      /(?:Einkaufsleiter(?:in)?|Leiter(?:in)?\s+Einkauf|Leiter(?:in)?\s+Beschaffung|Ansprechpartner\s+Einkauf|Einkauf\s*\/\s*Beschaffung)(?:\s*[:：]\s*|\s*\n+\s*)([^\n|;·•]{3,120})/gi,
     defaultTitle: "Einkaufsleiter (Head of Procurement)",
   },
   {
@@ -412,11 +414,22 @@ export function extractWebsiteLeads(params: {
       .filter(Boolean),
   );
 
-  for (const e of emails) {
-    if (!e.sameDomain) continue;
-    if (assignedEmails.has(e.email)) continue;
-    if (e.roleKind === "blocked_prefix") continue;
+  const brandToken = rootDomain.split(".")[0]?.split("-")[0]?.toLowerCase() ?? "";
+  const sameDomainUnmatched = emails.filter(
+    (e) => e.sameDomain && !assignedEmails.has(e.email) && e.roleKind !== "blocked_prefix",
+  );
+  const effectiveFallbackEmails =
+    sameDomainUnmatched.length > 0
+      ? sameDomainUnmatched
+      : emails.filter(
+          (e) =>
+            !assignedEmails.has(e.email) &&
+            e.roleKind !== "blocked_prefix" &&
+            brandToken.length >= 3 &&
+            e.email.split("@")[0]?.toLowerCase().includes(brandToken),
+        );
 
+  for (const e of effectiveFallbackEmails) {
     if (e.roleKind === "procurement_role") {
       personByKey.set(`role:${e.email}`, {
         fullName: `Procurement Desk (${e.email.split("@")[0]})`,
@@ -430,10 +443,10 @@ export function extractWebsiteLeads(params: {
         },
         language,
       });
-    } else if (e.roleKind === "generic_role") {
+    } else {
       personByKey.set(`role:${e.email}`, {
         fullName: `Company Inbox (${e.email.split("@")[0]})`,
-        title: "General / Sales Inbox",
+        title: "Official Corporate Inbox",
         email: e.email,
         discoveryLevel: "L1_legal_page",
         evidence: {
