@@ -27,7 +27,7 @@ Icon?
 !**/.env.sample
 !**/.env.template
 
-# Data / Logs / Temp
+# Local File Workspace DB, Cache & Logs (NEVER commit runtime customer data or encrypted secrets)
 data/
 **/data/
 logs/
@@ -40,31 +40,23 @@ temp/
 **/cache/
 **/.cache/
 
-# Node / Frontend Artifacts
+# Node / Next.js / TypeScript Artifacts
 **/node_modules/
+**/.next/
 **/.pnpm-store/
 **/.yarn/*
-**/.parcel-cache/
-**/.vite/
-dist/
-frontend/dist/
+**/dist/
+**/out/
+**/*.tsbuildinfo
 npm-debug.log*
 yarn-debug.log*
-yarn-error.log*
 pnpm-debug.log*
-
-# Go Artifacts
-backend/.gocache/
-**/*.test
-**/*.out
-**/*.coverprofile
 coverage/
 coverage.*
 
 # Binaries / Packaged Files
 bin/
 build/
-out/
 *.tar
 *.tgz
 *.gz
@@ -75,7 +67,7 @@ out/
 *.AppImage
 *.bin
 
-# Docker / Compose Local Overrides
+# Docker / Local Overrides
 docker-compose.override.yml
 *.local.yml
 *.local.yaml
@@ -84,8 +76,4 @@ docker-compose.override.yml
 
 # Project Specific
 AGENTS.md
-backend/static/
 .codex/
-package/.DS_Store
-backend/ai-trade-assistant
-backend/backend

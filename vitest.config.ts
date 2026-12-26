@@ -1,0 +1,16 @@
+import { defineConfig } from "vitest/config";
+import path from "node:path";
+
+export default defineConfig({
+  resolve: {
+    alias: {
+      "@fta/shared": path.resolve(__dirname, "packages/shared/src/index.ts"),
+      "@fta/core": path.resolve(__dirname, "packages/core/src/index.ts"),
+    },
+  },
+  test: {
+    environment: "node",
+    include: ["packages/**/test/**/*.test.ts", "apps/**/test/**/*.test.ts"],
+    testTimeout: 15000,
+  },
+});
