@@ -1,0 +1,129 @@
+services:
+  tradepilot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: tradepilot:prod
+    container_name: tradepilot-app
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1024m
+    cpus: 2.0
+    pids_limit: 128
+    ports:
+      - "${FTA_BIND_HOST:-127.0.0.1}:${FTA_BIND_PORT:-3180}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOSTNAME: 0.0.0.0
+      TZ: ${TZ:-Asia/Shanghai}
+      FTA_DATA_DIR: /app/data
+      FTA_BACKEND_MOUNTED: "true"
+      FTA_REQUIRE_AUTH: ${FTA_REQUIRE_AUTH:-true}
+      FTA_REQUIRE_BOOTH_AUTH: ${FTA_REQUIRE_BOOTH_AUTH:-true}
+      FTA_SYNC_ADMIN_PASSWORD: ${FTA_SYNC_ADMIN_PASSWORD:-false}
+      FTA_MEMORY_BUDGET_MB: ${FTA_MEMORY_BUDGET_MB:-512}
+      FTA_MASTER_KEY: ${FTA_MASTER_KEY:?FTA_MASTER_KEY must be set in .env}
+      FTA_JWT_SECRET: ${FTA_JWT_SECRET:?FTA_JWT_SECRET must be set in .env}
+      FTA_ADMIN_USERNAME: ${FTA_ADMIN_USERNAME:-admin}
+      FTA_ADMIN_PASSWORD: ${FTA_ADMIN_PASSWORD:?FTA_ADMIN_PASSWORD must be set in .env}
+      FTA_PUBLIC_URL: ${FTA_PUBLIC_URL:-https://localhost}
+      FTA_DEMO_MASK_DEFAULT: ${FTA_DEMO_MASK_DEFAULT:-false}
+      NODE_OPTIONS: "--max-old-space-size=512"
+    volumes:
+      - ${FTA_HOST_DATA_DIR:-./data}:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+        compress: "true"
+    networks:
+      - fta-net
+
+  backup:
+    image: alpine:3.20
+    container_name: tradepilot-backup
+    restart: unless-stopped
+    init: true
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 32
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      FTA_DATA_DIR: /data
+      FTA_BACKUP_DIR: /backups
+      FTA_BACKUP_RETENTION_DAYS: ${FTA_BACKUP_RETENTION_DAYS:-14}
+      FTA_BACKUP_CRON: ${FTA_BACKUP_CRON:-0 */6 * * *}
+    volumes:
+      - ${FTA_HOST_DATA_DIR:-./data}:/data
+      - ${FTA_BACKUP_DIR:-./backups}:/backups
+      - ./deploy/backup-runner.sh:/usr/local/bin/backup-runner.sh:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        apk add --no-cache tzdata >/dev/null 2>&1 || true
+        /usr/local/bin/backup-runner.sh --if-stale 21600
+        printf '%s /usr/local/bin/backup-runner.sh >> /var/log/tradepilot-backup.log 2>&1\n' "${FTA_BACKUP_CRON:-0 */6 * * *}" > /etc/crontabs/root
+        exec crond -f -l 8
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+        compress: "true"
+    depends_on:
+      tradepilot:
+        condition: service_healthy
+    networks:
+      - fta-net
+
+  # Optional custom-domain auto-HTTPS reverse proxy for turnkey private VPS deployments:
+  # Launch with: docker compose --profile caddy up -d
+  caddy:
+    image: caddy:2.9-alpine
+    container_name: tradepilot-caddy
+    profiles:
+      - caddy
+    restart: unless-stopped
+    mem_limit: 128m
+    cpus: 0.5
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      FTA_DOMAIN: ${FTA_DOMAIN:-localhost}
+      FTA_ACME_EMAIL: ${FTA_ACME_EMAIL:-ops@example.com}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+      - ./logs/caddy:/var/log/caddy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+        compress: "true"
+    depends_on:
+      tradepilot:
+        condition: service_healthy
+    networks:
+      - fta-net
+
+networks:
+  fta-net:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:

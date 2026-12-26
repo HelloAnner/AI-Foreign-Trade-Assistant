@@ -18,8 +18,8 @@ import { ActionButton, PillBadge } from "@/components/ui/primitives";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { signIn, loading } = useAuth();
-  const [password, setPassword] = useState("changeme123");
+  const { signIn, loading, authRequired } = useAuth();
+  const [password, setPassword] = useState("");
   const [showPwd, setShowPwd] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -28,7 +28,12 @@ export default function LoginPage() {
     setError(null);
     const res = await signIn(password);
     if (res.ok) {
-      router.push("/company");
+      const params =
+        typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+      const rawNext = params?.get("next") || "/";
+      const safeNext = rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "/";
+      router.push(safeNext);
+      router.refresh();
     } else {
       setError(res.error || "口令校验失败");
     }
@@ -152,7 +157,11 @@ export default function LoginPage() {
                 </button>
               </div>
               <div className="mt-1.5 flex items-center justify-between text-[11px] text-[var(--ink-muted)]">
-                <span>首次部署默认口令：changeme123（可通过 FTA_ADMIN_PASSWORD 覆盖）</span>
+                <span>
+                  {authRequired
+                    ? "请输入生产环境 FTA_ADMIN_PASSWORD 访问口令（HttpOnly + Secure JWT 鉴权）"
+                    : "本地开发环境可通过环境变量 FTA_ADMIN_PASSWORD 配置管理员口令"}
+                </span>
               </div>
             </div>
 

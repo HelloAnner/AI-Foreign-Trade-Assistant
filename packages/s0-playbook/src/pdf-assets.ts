@@ -1,7 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
-import { PDFParse } from "pdf-parse";
 import {
   PdfAssetMetadataSchema,
   PdfAssetUpdateSchema,
@@ -9,6 +8,54 @@ import {
   type PdfAssetUpdate,
 } from "./schemas.js";
 import { atomicWriteFile, type S0FileStore } from "./store.js";
+
+/**
+ * Provides minimal browser geometry globals expected by pdfjs-dist in headless
+ * Linux/Alpine containers where optional native @napi-rs/canvas is omitted.
+ */
+function ensurePdfJsDomPolyfills(): void {
+  const g = globalThis as Record<string, unknown>;
+  if (typeof g.DOMMatrix === "undefined") {
+    g.DOMMatrix = class DOMMatrixPolyfill {
+      a = 1; b = 0; c = 0; d = 1; e = 0; f = 0;
+      m11 = 1; m12 = 0; m21 = 0; m22 = 1; m41 = 0; m42 = 0;
+      is2D = true;
+      isIdentity = true;
+      constructor(init?: number[] | string) {
+        if (Array.isArray(init) && init.length >= 6) {
+          [this.a, this.b, this.c, this.d, this.e, this.f] = init as [
+            number, number, number, number, number, number,
+          ];
+          this.m11 = this.a; this.m12 = this.b;
+          this.m21 = this.c; this.m22 = this.d;
+          this.m41 = this.e; this.m42 = this.f;
+        }
+      }
+      multiplySelf() { return this; }
+      preMultiplySelf() { return this; }
+      translateSelf() { return this; }
+      scaleSelf() { return this; }
+      invertSelf() { return this; }
+    };
+  }
+  if (typeof g.ImageData === "undefined") {
+    g.ImageData = class ImageDataPolyfill {
+      data: Uint8ClampedArray;
+      width: number;
+      height: number;
+      constructor(width: number, height: number) {
+        this.width = width;
+        this.height = height;
+        this.data = new Uint8ClampedArray(width * height * 4);
+      }
+    };
+  }
+  if (typeof g.Path2D === "undefined") {
+    g.Path2D = class Path2DPolyfill {
+      addPath() {}
+    };
+  }
+}
 
 export const MAX_PDF_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB per Architecture v4 §5.3
 
@@ -67,8 +114,11 @@ export function assertValidPdfBuffer(buffer: Buffer, maxSizeBytes = MAX_PDF_SIZE
  * Falls back gracefully for scanned/image-only or minimal PDFs.
  */
 export async function parsePdfBuffer(buffer: Buffer): Promise<ParsedPdfPagesResult> {
-  const parser = new PDFParse({ data: buffer });
+  let parser: { getText: () => Promise<{ text?: string; total?: number; pages?: Array<{ num: number; text?: string }> }>; destroy: () => Promise<void> } | null = null;
   try {
+    ensurePdfJsDomPolyfills();
+    const { PDFParse } = await import("pdf-parse");
+    parser = new PDFParse({ data: buffer });
     const result = await parser.getText();
     const pages = (result.pages || []).map((p) => ({
       page: p.num,
@@ -84,7 +134,7 @@ export async function parsePdfBuffer(buffer: Buffer): Promise<ParsedPdfPagesResu
     const pageCount = Math.max(1, pageMatches ? pageMatches.length : 1);
     return { pageCount, pages: [], fullText: "" };
   } finally {
-    await parser.destroy().catch(() => {});
+    await parser?.destroy().catch(() => {});
   }
 }
 

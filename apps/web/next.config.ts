@@ -2,6 +2,7 @@ import path from "node:path";
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  output: "standalone",
   reactStrictMode: true,
   poweredByHeader: false,
   outputFileTracingRoot: path.resolve(import.meta.dirname, "../.."),
@@ -11,6 +12,8 @@ const nextConfig: NextConfig = {
     "@fta/s0-playbook",
     "@fta/contact-score",
     "@fta/hunter-engine",
+    "@fta/expo-engine",
+    "@fta/csv-crm",
     "@fta/radar-engine",
     "@fta/outreach-engine",
   ],

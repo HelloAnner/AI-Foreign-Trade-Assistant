@@ -130,7 +130,7 @@ export class WebFetcher {
     },
   ): Promise<FetchedPageResult> {
     const start = Date.now();
-    const timeoutMs = options?.timeoutMs ?? 4500;
+    const timeoutMs = options?.timeoutMs ?? 6500;
     const useCache = options?.useCache !== false;
 
     if (useCache) {
@@ -337,7 +337,7 @@ export class WebFetcher {
     options?: { perPageTimeoutMs?: number; useCache?: boolean },
   ): Promise<{ target: NormalizedTargetUrl; pages: FetchedPageResult[] }> {
     const target = normalizeTargetUrl(rawUrl);
-    const perPageTimeoutMs = options?.perPageTimeoutMs ?? 4500;
+    const perPageTimeoutMs = options?.perPageTimeoutMs ?? 7000;
 
     const home = await this.fetchPage(target.normalizedUrl, "home", {
       timeoutMs: perPageTimeoutMs,
@@ -373,7 +373,7 @@ export class WebFetcher {
     const subResults = await Promise.all(
       subTargets.map((st) =>
         this.fetchPage(st.url, st.pathType, {
-          timeoutMs: Math.min(perPageTimeoutMs, 3500),
+          timeoutMs: Math.min(perPageTimeoutMs, 5500),
           useCache: options?.useCache,
         }),
       ),

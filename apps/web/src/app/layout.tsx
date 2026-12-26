@@ -29,6 +29,8 @@ const newsreader = Newsreader({
   display: "swap",
 });
 
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "TradePilot · AI 外贸获客与大客户作战台",
   description:
@@ -36,7 +38,13 @@ export const metadata: Metadata = {
 };
 
 function detectMountedBackend(): boolean {
-  if (process.env.NEXT_PUBLIC_API_BASE) return true;
+  if (
+    process.env.NEXT_PUBLIC_API_BASE ||
+    process.env.FTA_BACKEND_MOUNTED === "true" ||
+    process.env.NODE_ENV === "production"
+  ) {
+    return true;
+  }
   try {
     const s0Route = path.join(process.cwd(), "src", "app", "api", "s0", "company", "route.ts");
     const providersRoute = path.join(process.cwd(), "src", "app", "api", "providers", "route.ts");
@@ -52,6 +60,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   const backendMounted = detectMountedBackend();
+  const authRequired = process.env.FTA_REQUIRE_AUTH === "true";
 
   return (
     <html
@@ -60,7 +69,7 @@ export default function RootLayout({
     >
       <body>
         <DemoMaskProvider>
-          <AuthProvider backendMounted={backendMounted}>
+          <AuthProvider backendMounted={backendMounted} authRequired={authRequired}>
             <WorkspaceProvider backendMounted={backendMounted}>
               <AppShell>{children}</AppShell>
             </WorkspaceProvider>

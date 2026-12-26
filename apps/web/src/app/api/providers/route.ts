@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { getFtaRuntime } from "@fta/core";
+import { atomicWriteJson, getFtaRuntime } from "@fta/core";
 import { ProviderConfigFileSchema, maskSecretValue } from "@fta/shared";
 import { jsonError, jsonOk } from "@/lib/http";
 
@@ -62,8 +62,7 @@ async function readUiHub(dataDir: string): Promise<UiProviderHub | null> {
 
 async function writeUiHub(dataDir: string, hub: UiProviderHub): Promise<void> {
   const filePath = path.join(dataDir, "config", "providers-ui.json");
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
-  await fs.writeFile(filePath, `${JSON.stringify(hub, null, 2)}\n`, "utf8");
+  await atomicWriteJson(filePath, hub);
 }
 
 function hydrateHubWithMasks(
