@@ -46,7 +46,7 @@ export function applyMask(value: string, kind: MaskKind): string {
     case "domain": {
       const parts = value.split(".");
       if (parts.length < 2) return "***";
-      const root = parts[0];
+      const root = parts[0] ?? "";
       return `${root.slice(0, 3)}***.${parts.slice(1).join(".")}`;
     }
     case "name": {

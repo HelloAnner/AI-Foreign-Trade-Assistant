@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { loginAdmin, setLiveBackendEnabled } from "@/lib/ui/api-client";
+import { loginAdmin, logoutAdmin, setLiveBackendEnabled } from "@/lib/ui/api-client";
 
 interface AuthContextValue {
   authenticated: boolean;
@@ -59,6 +59,7 @@ export function AuthProvider({
     } catch {
       // ignore
     }
+    void logoutAdmin();
     setAuthenticated(false);
   }, []);
 

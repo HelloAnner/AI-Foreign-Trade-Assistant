@@ -92,7 +92,7 @@ export function Topbar() {
   } = useWorkspace();
   const { operatorName, signOut } = useAuth();
 
-  const meta = ROUTE_META[pathname] || ROUTE_META["/"];
+  const meta = ROUTE_META[pathname] ?? ROUTE_META["/"]!;
 
   return (
     <header className="sticky top-0 z-20 flex h-[var(--topbar-height)] items-center justify-between gap-4 border-b border-[var(--border-hairline)] bg-[var(--canvas-bg)]/92 backdrop-blur-sm px-6">

@@ -19,7 +19,7 @@ import { ActionButton, PillBadge } from "@/components/ui/primitives";
 export default function LoginPage() {
   const router = useRouter();
   const { signIn, loading } = useAuth();
-  const [password, setPassword] = useState("foreign_123_login");
+  const [password, setPassword] = useState("changeme123");
   const [showPwd, setShowPwd] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -152,7 +152,7 @@ export default function LoginPage() {
                 </button>
               </div>
               <div className="mt-1.5 flex items-center justify-between text-[11px] text-[var(--ink-muted)]">
-                <span>首次部署默认口令：foreign_123_login</span>
+                <span>首次部署默认口令：changeme123（可通过 FTA_ADMIN_PASSWORD 覆盖）</span>
               </div>
             </div>
 

@@ -57,11 +57,11 @@ const SAMPLE_CUSTOMERS = [
 ];
 
 export default function CustomersPage() {
-  const [selectedDomain, setSelectedDomain] = useState(SAMPLE_CUSTOMERS[0].domain);
+  const [selectedDomain, setSelectedDomain] = useState(SAMPLE_CUSTOMERS[0]!.domain);
   const [gradeFilter, setGradeFilter] = useState<string>("ALL");
 
   const active =
-    SAMPLE_CUSTOMERS.find((c) => c.domain === selectedDomain) || SAMPLE_CUSTOMERS[0];
+    SAMPLE_CUSTOMERS.find((c) => c.domain === selectedDomain) ?? SAMPLE_CUSTOMERS[0]!;
 
   const filtered =
     gradeFilter === "ALL"

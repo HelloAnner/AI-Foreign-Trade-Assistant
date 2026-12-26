@@ -203,7 +203,11 @@ export class S0FileStore {
         updatedAt: new Date().toISOString(),
       });
     }
-    return CompanyProfileSchema.parse(existing);
+    const parsed = CompanyProfileSchema.safeParse(existing);
+    if (parsed.success) return parsed.data;
+    return CompanyProfileSchema.parse({
+      updatedAt: new Date().toISOString(),
+    });
   }
 
   async saveCompanyProfile(profile: CompanyProfile): Promise<CompanyProfile> {
@@ -278,7 +282,11 @@ export class S0FileStore {
         updatedAt: new Date().toISOString(),
       });
     }
-    return IcpProfileSchema.parse(existing);
+    const parsed = IcpProfileSchema.safeParse(existing);
+    if (parsed.success) return parsed.data;
+    return IcpProfileSchema.parse({
+      updatedAt: new Date().toISOString(),
+    });
   }
 
   async saveIcpProfile(profile: IcpProfile): Promise<IcpProfile> {
@@ -291,9 +299,18 @@ export class S0FileStore {
   }
 
   async listFeedbackRules(): Promise<FeedbackRule[]> {
-    const raw = await readJsonIfExists<unknown[]>(this.feedbackRulesPath);
-    if (!raw || !Array.isArray(raw)) return [];
-    return raw.map((item) => FeedbackRuleSchema.parse(item));
+    const raw = await readJsonIfExists<unknown>(this.feedbackRulesPath);
+    const list = Array.isArray(raw)
+      ? raw
+      : raw && typeof raw === "object" && Array.isArray((raw as { rules?: unknown[] }).rules)
+        ? (raw as { rules: unknown[] }).rules
+        : [];
+    const out: FeedbackRule[] = [];
+    for (const item of list) {
+      const parsed = FeedbackRuleSchema.safeParse(item);
+      if (parsed.success) out.push(parsed.data);
+    }
+    return out;
   }
 
   async saveFeedbackRules(rules: FeedbackRule[]): Promise<void> {

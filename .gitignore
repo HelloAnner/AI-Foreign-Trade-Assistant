@@ -37,7 +37,7 @@ logs/
 tmp/
 temp/
 **/tmp/
-**/cache/
+/cache/
 **/.cache/
 
 # Node / Next.js / TypeScript Artifacts

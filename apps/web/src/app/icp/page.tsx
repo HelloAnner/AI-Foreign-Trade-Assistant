@@ -243,11 +243,13 @@ export default function TargetIcpPage() {
     const verifiedCodes = supplier.certifications
       .filter((c) => c.verified)
       .map((c) => c.code.toLowerCase());
-    const matched = draft.requiredCompliance.filter((req) =>
-      verifiedCodes.some(
-        (v) => v.includes(req.split(" ")[0].toLowerCase()) || req.toLowerCase().includes(v.split(" ")[0])
-      )
-    );
+    const matched = draft.requiredCompliance.filter((req) => {
+      const reqHead = (req.split(" ")[0] ?? "").toLowerCase();
+      return verifiedCodes.some((v) => {
+        const vHead = v.split(" ")[0] ?? "";
+        return (reqHead.length > 0 && v.includes(reqHead)) || (vHead.length > 0 && req.toLowerCase().includes(vHead));
+      });
+    });
     return { matched, total: draft.requiredCompliance.length };
   }, [draft.requiredCompliance, supplier.certifications]);
 
@@ -279,7 +281,7 @@ export default function TargetIcpPage() {
   }, [draft.excludeSearchOperators, draft.nativeLanguages, draft.targetBlocs, draft.targetHsCodes]);
 
   // Live Simulator Score
-  const activeSim = SIMULATOR_SAMPLES.find((s) => s.id === simSampleId) || SIMULATOR_SAMPLES[0];
+  const activeSim = SIMULATOR_SAMPLES.find((s) => s.id === simSampleId) ?? SIMULATOR_SAMPLES[0]!;
   const simTotal = Math.round(
     (activeSim.scores.categoryFit * draft.weights.categoryFit +
       activeSim.scores.oemPotential * draft.weights.oemPotential +
