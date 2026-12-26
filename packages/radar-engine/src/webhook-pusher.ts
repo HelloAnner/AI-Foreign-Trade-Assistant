@@ -114,32 +114,63 @@ export function buildFeishuInteractiveCardPayload(
 
   const title = `[${badgePrefix} · ${signalLabel}] ${alert.companyName} (${countryLabel} · ${roleTag})`;
 
+  const cleanMd = (s: string, maxLen = 220) =>
+    s
+      .replace(/^#+\s*/gm, "")
+      .replace(/\s*\|\s*#+\s*/g, " — ")
+      .replace(/\s*\|\s*/g, " · ")
+      .replace(/>\s*/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, maxLen);
+
+  const dedupHistory = (raw: string) => {
+    const seen = new Set<string>();
+    const parts: string[] = [];
+    for (const seg of raw.split(/[\n；;]+/)) {
+      const t = seg.trim();
+      if (!t) continue;
+      const norm = t.replace(/^[^：:]+[：:]/, "").trim();
+      if (seen.has(t) || (norm.length >= 8 && seen.has(norm))) continue;
+      seen.add(t);
+      if (norm.length >= 8) seen.add(norm);
+      parts.push(t);
+    }
+    return parts.slice(0, 2).join("；");
+  };
+
   const evidenceLines: string[] = [
-    `**信号级别**：${alert.severity === "high" ? "高优先级（红标）" : "中优先级（橙标）"} · **类型**：${signalLabel} · **主域**：\`${alert.rootDomain}\``,
-    `**变更证据**：${alert.diffSummary}`,
+    `**商机研判**：${alert.severity === "high" ? "高优先级（红标立即跟进）" : "中优先级（橙标关注）"} · **信号**：${signalLabel} · **官网**：\`${alert.rootDomain}\``,
+    `**刚捕获的官网动态**：${cleanMd(alert.diffSummary, 220)}`,
   ];
   if (alert.signals.length > 1) {
     evidenceLines.push(
       `**同企聚合信号（共 ${alert.signals.length} 项）**：\n${alert.signals
         .slice(0, 4)
-        .map((s, idx) => `${idx + 1}. [${getSignalLabelZh(s.signalType)}] ${s.diffSummary}`)
+        .map((s, idx) => `${idx + 1}. [${getSignalLabelZh(s.signalType)}] ${cleanMd(s.diffSummary, 140)}`)
         .join("\n")}`,
     );
   }
   if (alert.beforeExcerpt) {
-    evidenceLines.push(`**变更前原文摘录**：${alert.beforeExcerpt}`);
+    evidenceLines.push(`**变更前原貌**：${cleanMd(alert.beforeExcerpt, 160)}`);
   }
   if (alert.afterExcerpt) {
-    evidenceLines.push(`**变更后新增原文**：${alert.afterExcerpt}`);
+    evidenceLines.push(`**变更后新增**：${cleanMd(alert.afterExcerpt, 220)}`);
   }
   if (alert.historicalContext) {
-    evidenceLines.push(`**历史备注关联**：${alert.historicalContext}`);
+    const cleanHist = dedupHistory(alert.historicalContext);
+    if (cleanHist) {
+      evidenceLines.push(`**历史交情 / 展会备注**：${cleanHist}`);
+    }
+  }
+  if (alert.suggestedOutreachAngle) {
+    evidenceLines.push(`**助理建议打法**：${alert.suggestedOutreachAngle}`);
   }
 
   const draftLines: string[] = [
-    `**今日切入开发信预览（草稿 \`${alert.draftId}\` 已备）**`,
+    `**今日切入开发信预览（草稿 \`${alert.draftId}\` 已备，点下方 2 步审核即可入队）**`,
     `**主旨**：${alert.draftSubject || alert.suggestedOutreachAngle}`,
-    `> ${(alert.draftPreview || alert.suggestedOutreachAngle || "已结合历史备注与我方认证优势生成针对性切入信，点击下方按钮 2 步审核发信。").replace(/\n+/g, "\n> ")}`,
+    `> ${cleanMd(alert.draftPreview || alert.suggestedOutreachAngle || "已结合历史备注与我方认证优势生成针对性切入信，点击下方按钮 2 步审核发信。", 260)}`,
   ];
 
   const payload: Record<string, unknown> = {

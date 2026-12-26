@@ -18,12 +18,8 @@ export function buildOpenApiSpec() {
       { name: "Providers", description: "Page 10 multi-provider routing & AES-256-GCM masked secrets" },
       { name: "Companies", description: "One-company-per-folder 360° customer asset hub, DMU contacts, evidence & ICP feedback" },
       { name: "Imports", description: "Entry ③ Customs/Google Maps CSV & Excel dead-list smart revival pipeline" },
-<<<<<<< HEAD
       { name: "Radar", description: "Scenario 3 Watchlist buyer/competitor radar, L1/L2 semantic diff, cooldown ledger & Feishu/WeCom alert cards" },
-||||||| 89306d6
-=======
       { name: "Outreach", description: "S4 3-scenario Anti-AI multi-language copy engine, PDF attachment matcher, WhatsApp wa.me generator & anti-spam throttled timezone send queue" },
->>>>>>> Anner/wt-outreach
       { name: "Tasks & SSE", description: "Async task queue and SSE event bus with Last-Event-ID replay" },
       { name: "Cache", description: "3-tier cache & scanned-domains.jsonl cost-saving metrics" },
     ],

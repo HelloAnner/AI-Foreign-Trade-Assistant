@@ -848,7 +848,7 @@ export class OutreachSendQueue {
 
         const verifiedAtts = await verifyAttachmentFiles(job.attachmentPaths);
         const nodemailerAttachments = verifiedAtts.files.map((f) => ({
-          filename: f.filename,
+          filename: f.filename.replace(/^pdf_[a-z0-9]+_[a-z0-9]+-/i, ""),
           path: f.absolutePath,
           contentType: "application/pdf",
         }));

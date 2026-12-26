@@ -242,7 +242,8 @@ export function adjudicateDiffDeterministic(params: {
   for (const rule of orderedRules) {
     if (rule.patterns.some((re) => re.test(added))) {
       // If a buyer mentions competitor-like price hike / delay, keep competitor_anomaly only if competitor target or explicit disruption
-      const snippet = params.diff.afterExcerpt || added.slice(0, 180);
+      const rawSnippet = params.diff.afterExcerpt || added.slice(0, 180);
+      const snippet = cleanHumanSnippet(rawSnippet, 160);
       const normalizedEntity = extractEntityFromDiff(added, rule.signalType);
       const severity: RadarSeverity =
         params.targetType === "competitor" && rule.signalType === "competitor_anomaly"
@@ -253,8 +254,8 @@ export function adjudicateDiffDeterministic(params: {
         changed: true,
         signalType: rule.signalType,
         severity,
-        diffSummary: `${params.companyName} ${rule.labelZh}：${snippet.slice(0, 160)}`,
-        diffSummaryEn: `${params.companyName} detected ${rule.signalType.replace(/_/g, " ")}: ${snippet.slice(0, 160)}`,
+        diffSummary: `${params.companyName} ${rule.labelZh}：${snippet}`,
+        diffSummaryEn: `${params.companyName} detected ${rule.signalType.replace(/_/g, " ")}: ${snippet}`,
         normalizedEntity,
         suggestedOutreachAngle: rule.angleZh,
         usedLlm: false,
@@ -638,7 +639,7 @@ function buildDeterministicDraft(params: {
   const prodText = params.ourProducts.length > 0 ? params.ourProducts.join(", ") : "industrial components";
   const advText =
     params.ourAdvantages[0] || "raw material blanks in stock with 25-day rapid turnaround";
-  const shortFact = params.factLine.replace(/\s+/g, " ").slice(0, 120);
+  const shortFact = cleanHumanSnippet(params.factLine, 120);
 
   if (params.language === "de") {
     const subjectMap: Record<RadarSignalType, string> = {
@@ -741,4 +742,15 @@ function extractOurCompanyStrengths(profile: CompanyProfile | null): {
 
 function ourSafe(name: string): string {
   return name.trim() || "Our Factory Team";
+}
+
+function cleanHumanSnippet(raw: string, maxLen: number): string {
+  return raw
+    .replace(/^#+\s*/gm, "")
+    .replace(/\s*\|\s*#+\s*/g, " — ")
+    .replace(/\s*\|\s*/g, " · ")
+    .replace(/>\s*/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLen);
 }

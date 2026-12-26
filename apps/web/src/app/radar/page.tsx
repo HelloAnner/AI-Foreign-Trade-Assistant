@@ -29,9 +29,11 @@ import type {
 } from "@/lib/radar-outreach/types";
 import { getSignalMeta } from "@/lib/radar-outreach/engine";
 import {
+  addWatchlistEntryRemote,
   computeRadarTelemetry,
   fetchRadarState,
   saveRadarStateLocal,
+  toggleWatchlistActiveRemote,
   triggerInstantRadarScan,
 } from "@/lib/radar-outreach/client";
 import { RadarPursuitDrawer } from "@/components/radar/RadarPursuitDrawer";
@@ -154,6 +156,7 @@ export default function RadarAlertCenterPage() {
     saveRadarStateLocal(next, alerts);
     const target = next.find((w) => w.id === id);
     if (target) {
+      void toggleWatchlistActiveRemote(target.rootDomain, target.active);
       showToast(target.active ? `已恢复 ${target.companyName} 定时巡检` : `已暂停 ${target.companyName} 定时巡检`);
     }
   };
@@ -162,6 +165,7 @@ export default function RadarAlertCenterPage() {
     const next = [entry, ...watchlist];
     setWatchlist(next);
     saveRadarStateLocal(next, alerts);
+    void addWatchlistEntryRemote(entry);
     showToast(`已将 ${entry.companyName} (${entry.rootDomain}) 加入大客户监控雷达`);
   };
 

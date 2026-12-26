@@ -52,7 +52,16 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
-    const body = await req.json();
+    const { searchParams } = new URL(req.url);
+    const queryPayload: Record<string, string> = {};
+    const qId = searchParams.get("id");
+    const qEmail = searchParams.get("email");
+    const qDomain = searchParams.get("rootDomain");
+    if (qId) queryPayload.id = qId;
+    if (qEmail) queryPayload.email = qEmail;
+    if (qDomain) queryPayload.rootDomain = qDomain;
+
+    const body = Object.keys(queryPayload).length > 0 ? queryPayload : await req.json();
     const parsed = DeleteSuppressionBodySchema.safeParse(body);
     if (!parsed.success) {
       return jsonError("Invalid delete suppression payload.", 400, parsed.error.flatten());

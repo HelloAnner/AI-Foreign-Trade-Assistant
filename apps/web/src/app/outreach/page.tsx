@@ -21,6 +21,7 @@ import {
   approveAndEnqueueOutreachItems,
   fetchOutreachState,
   mergeSupplierPdfAssets,
+  saveOutreachDraftPatchRemote,
   saveOutreachStateLocal,
 } from "@/lib/radar-outreach/client";
 import { OutreachWorkbenchPane } from "@/components/outreach/OutreachWorkbenchPane";
@@ -62,7 +63,16 @@ function OutreachPageInner() {
   const deepLinkSource = searchParams.get("source");
   const deepLinkDomain = searchParams.get("domain");
 
-  const attachments = useMemo(() => mergeSupplierPdfAssets(supplier.assets), [supplier.assets]);
+  const attachments = useMemo(() => {
+    const base = mergeSupplierPdfAssets(supplier.assets);
+    const byId = new Map(base.map((a) => [a.id, a]));
+    for (const item of items) {
+      for (const att of item.customAttachments ?? []) {
+        if (!byId.has(att.id)) byId.set(att.id, att);
+      }
+    }
+    return Array.from(byId.values());
+  }, [supplier.assets, items]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -124,6 +134,7 @@ function OutreachPageInner() {
         saveOutreachStateLocal(updated, quotas);
         return updated;
       });
+      void saveOutreachDraftPatchRemote(next);
     },
     [quotas]
   );
