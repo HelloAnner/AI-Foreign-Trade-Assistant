@@ -8,6 +8,7 @@ import {
   Database,
   Eye,
   EyeOff,
+  Inbox,
   LogOut,
   PlugZap,
   ShieldCheck,
@@ -66,6 +67,12 @@ const ROUTE_META: Record<string, { num: string; title: string; subtitle: string;
     subtitle: "四列泳道 + 脉冲时间轴 · 85 分验活闸门与 IMAP 回信硬熔断",
     pathHint: "data/companies/*/outreach/",
   },
+  "/inbox": {
+    num: "8B",
+    title: "统一回复收件箱",
+    subtitle: "6 大意向自动分类 · IMAP 90s 硬熔断与一键采纳 AI 回复草稿",
+    pathHint: "data/inbox/ & messages.jsonl",
+  },
   "/radar": {
     num: "09",
     title: "大客户监控雷达",
@@ -76,6 +83,12 @@ const ROUTE_META: Record<string, { num: string; title: string; subtitle: string;
     num: "10",
     title: "模型与搜索接口配置中心",
     subtitle: "多 Provider 路由池（pi-ai / TinyFish / SMTP / IMAP / 飞书）与预算熔断",
+    pathHint: "data/config/secrets.enc.json",
+  },
+  "/settings/providers": {
+    num: "10",
+    title: "模型与接口密钥保险箱",
+    subtitle: "AES-256-GCM 密文落盘与接口脱敏回显",
     pathHint: "data/config/secrets.enc.json",
   },
 };
@@ -140,6 +153,21 @@ export function Topbar() {
           />
           {connectionMode === "backend" ? "后端 API 直连" : "UI 联调就绪"}
         </span>
+
+        {/* Quick Unified Reply Inbox Pill */}
+        <Link
+          href="/inbox"
+          className={cn(
+            "inline-flex items-center gap-1.5 rounded-[7px] border px-2.5 py-1 text-[12px] font-medium transition-colors",
+            pathname === "/inbox"
+              ? "border-[var(--clay-500)] bg-[var(--clay-tint)] text-[var(--clay-700)] font-semibold"
+              : "border-[var(--border-strong)] bg-[var(--surface-card)] text-[var(--ink-secondary)] hover:bg-[var(--surface-stone)]"
+          )}
+          title="直达统一回复收件箱（AI 意向分类 + 一键采纳草稿）"
+        >
+          <Inbox className="h-3.5 w-3.5 text-[var(--clay-600)]" />
+          <span className="hidden md:inline">收件箱</span>
+        </Link>
 
         {/* Provider Health Pill */}
         <Link

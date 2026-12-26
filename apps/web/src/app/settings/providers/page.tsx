@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useDemoMask } from "@/contexts/demo-mask-context";
+import { MaskedText } from "@/components/ui/primitives";
 
 interface MaskedSecretEntry {
   secretRef: string;
@@ -55,6 +57,7 @@ interface ProviderPayload {
 }
 
 export default function ProviderHubPage() {
+  const { masked } = useDemoMask();
   const [data, setData] = useState<ProviderPayload | null>(null);
   const [secretRef, setSecretRef] = useState("llm.deepseek");
   const [secretValue, setSecretValue] = useState("");
@@ -212,7 +215,16 @@ export default function ProviderHubPage() {
                       </span>
                     </div>
                     <div className="mt-0.5 font-mono text-xs text-[#5C5A54]">
-                      ref: {slot.secretRef} · secret: {sec?.hasSecret ? sec.maskedValue : "未设置"}
+                      ref: {slot.secretRef} · secret:{" "}
+                      {sec?.hasSecret ? (
+                        masked ? (
+                          <MaskedText value={sec.maskedValue} kind="secret" mono />
+                        ) : (
+                          sec.maskedValue
+                        )
+                      ) : (
+                        "未设置"
+                      )}
                     </div>
                   </div>
                   <button

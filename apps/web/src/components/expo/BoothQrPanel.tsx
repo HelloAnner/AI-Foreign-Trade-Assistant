@@ -21,8 +21,10 @@ import {
   ActionButton,
   cn,
   EditorialCard,
+  MaskedText,
   PillBadge,
 } from "@/components/ui/primitives";
+import { useDemoMask } from "@/contexts/demo-mask-context";
 
 /* ==========================================================================
    Page 05 · Tab C:「微信扫码 55s 现场 Booth Agent 令牌与模拟演练台」
@@ -90,6 +92,7 @@ export function BoothQrPanel({
   onToast: (msg: string) => void;
 }) {
   const { supplier } = useWorkspace();
+  const { masked } = useDemoMask();
   const [tokens, setTokens] = useState<BoothTokenRecord[]>([]);
   const [ttlHours, setTtlHours] = useState(72);
   const [issuing, setIssuing] = useState(false);
@@ -210,14 +213,18 @@ export function BoothQrPanel({
                   有效令牌
                 </PillBadge>
                 <span className="font-mono-code text-[11px] text-[var(--ink-muted)] truncate">
-                  {activeToken.jti}
+                  <MaskedText value={activeToken.jti} kind="token" mono />
                 </span>
               </div>
               <div className="text-[12.5px] font-bold text-[var(--ink-primary)]">
                 {activeToken.expoName}
               </div>
               <div className="font-mono-code text-[10.5px] text-[var(--ink-muted)] break-all">
-                {boothUrl.slice(0, 62)}…
+                {masked ? (
+                  <MaskedText value={boothUrl} kind="webhook" mono />
+                ) : (
+                  `${boothUrl.slice(0, 62)}…`
+                )}
               </div>
               <ActionButton
                 variant="secondary"
@@ -249,7 +256,8 @@ export function BoothQrPanel({
                   <div className="min-w-0">
                     <div className="font-medium text-[var(--ink-primary)] truncate">{t.expoName}</div>
                     <div className="font-mono-code text-[10px] text-[var(--ink-muted)]">
-                      {t.jti} · 截止 {t.expiresAt.slice(0, 16).replace("T", " ")}
+                      <MaskedText value={t.jti} kind="token" mono /> · 截止{" "}
+                      {t.expiresAt.slice(0, 16).replace("T", " ")}
                     </div>
                   </div>
                   {t.revoked ? (

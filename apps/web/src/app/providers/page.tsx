@@ -98,7 +98,7 @@ function StatusPill({ status, latencyMs }: { status: ProviderEndpoint["status"];
 
 export default function ProvidersPage() {
   const { providers, updateProviders, saving } = useWorkspace();
-  const { masked } = useDemoMask();
+  const { masked, maskInlineText } = useDemoMask();
 
   const [draft, setDraft] = useState<ProviderHubConfig>(providers);
   const [syncedAt, setSyncedAt] = useState(providers.updatedAt);
@@ -370,12 +370,27 @@ export default function ProvidersPage() {
                       <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">
                         Endpoint / Host
                       </label>
-                      <input
-                        type="text"
-                        value={ep.baseUrl}
-                        onChange={(e) => updateOne(ep.id, { baseUrl: e.target.value })}
-                        className="w-full rounded-[6px] border border-[var(--border-hairline)] bg-[var(--surface-stage)] px-2.5 py-1.5 font-mono-code text-[11.5px] focus:border-[var(--cobalt-500)] focus:bg-white focus:outline-none"
-                      />
+                      {masked &&
+                      (ep.category === "webhook" ||
+                        ep.category === "smtp" ||
+                        ep.category === "imap" ||
+                        /hook|webhook|ethereal/i.test(ep.baseUrl)) ? (
+                        <div className="flex h-[32px] items-center rounded-[6px] border border-[var(--amber-border)] bg-[var(--amber-tint)] px-2.5 text-[11.5px] overflow-hidden">
+                          <MaskedText
+                            value={ep.baseUrl}
+                            kind={ep.category === "webhook" ? "webhook" : "domain"}
+                            mono
+                            className="truncate"
+                          />
+                        </div>
+                      ) : (
+                        <input
+                          type="text"
+                          value={ep.baseUrl}
+                          onChange={(e) => updateOne(ep.id, { baseUrl: e.target.value })}
+                          className="w-full rounded-[6px] border border-[var(--border-hairline)] bg-[var(--surface-stage)] px-2.5 py-1.5 font-mono-code text-[11.5px] focus:border-[var(--cobalt-500)] focus:bg-white focus:outline-none"
+                        />
+                      )}
                     </div>
                     <div>
                       <label className="block text-[11px] font-medium text-[var(--ink-muted)] mb-1">
@@ -429,8 +444,13 @@ export default function ProvidersPage() {
                   <div className="flex items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-2.5">
                     <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--ink-secondary)] min-w-0">
                       <Activity className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
-                      <span className="truncate" title={ep.diagnostic}>
-                        {ep.diagnostic || "点击右侧测试连通性与诊断返回"}
+                      <span
+                        className="truncate"
+                        title={masked ? undefined : ep.diagnostic}
+                      >
+                        {ep.diagnostic
+                          ? maskInlineText(ep.diagnostic)
+                          : "点击右侧测试连通性与诊断返回"}
                       </span>
                     </div>
                     <ActionButton
