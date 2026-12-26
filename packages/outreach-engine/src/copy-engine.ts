@@ -667,7 +667,7 @@ export class OutreachCopyEngine {
     const now = new Date().toISOString();
 
     const draft = OutreachDraftSchema.parse({
-      id: `drf_${crypto.randomBytes(6).toString("hex")}`,
+      id: input.preferredDraftId || `drf_${crypto.randomBytes(6).toString("hex")}`,
       rootDomain: ctx.rootDomain,
       companyName: ctx.profile.companyName,
       contactId: ctx.contact.id,

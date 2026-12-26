@@ -56,9 +56,11 @@ function OutreachPageInner() {
   const searchParams = useSearchParams();
   const { supplier } = useWorkspace();
 
-  const deepLinkView = searchParams.get("view");
+  const deepLinkView = searchParams.get("view") ?? searchParams.get("tab");
   const deepLinkIntent = searchParams.get("intent");
-  const deepLinkThreadId = searchParams.get("threadId");
+  const deepLinkReplyId = searchParams.get("replyId");
+  const deepLinkThreadId =
+    searchParams.get("threadId") ?? (deepLinkReplyId ? `thr_live_${deepLinkReplyId}` : null);
   const deepLinkDraftId = searchParams.get("draftId");
   const deepLinkSource = searchParams.get("source");
   const deepLinkDomain = searchParams.get("domain");

@@ -302,6 +302,7 @@ export type OutreachQueueFile = z.infer<typeof OutreachQueueFileSchema>;
 // ============================================================================
 
 export const GenerateDraftInputSchema = z.object({
+  preferredDraftId: z.string().min(1).optional(),
   rootDomain: z.string().min(3),
   contactId: z.string().optional(),
   scenario: z.union([OutreachScenarioSchema, z.literal("auto")]).default("auto"),

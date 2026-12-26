@@ -99,11 +99,11 @@ export function OutreachSwimlaneBoard({ items, onOpenInWorkbench, onTogglePause 
                         </div>
                         <div
                           className={cn(
-                            "text-[11px] mt-0.5",
+                            "text-[11px] mt-0.5 truncate",
                             isReplied ? "text-white/85" : "text-[var(--ink-muted)]"
                           )}
                         >
-                          <MaskedText value={card.contactEmail} kind="email" mono />
+                          <MaskedText value={card.contactEmail} kind="email" mono className="truncate block" />
                         </div>
                       </div>
 

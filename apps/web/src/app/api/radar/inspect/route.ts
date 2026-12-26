@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { getRadarOrchestrator } from "@/lib/radar-runtime";
+import { getOutreachService } from "@/lib/outreach-runtime";
 import { jsonError, jsonOk } from "@/lib/http";
 
 export const runtime = "nodejs";
@@ -44,6 +45,46 @@ export async function POST(req: NextRequest) {
       ...parsed.data,
       appBaseUrl: parsed.data.appBaseUrl ?? origin,
     });
+
+    // Bridge newly detected Radar alerts directly into Outreach Engine (S4) drafts.json
+    // preserving the exact alert.draftId used in Feishu Card 2.0 deep-links (/outreach?draftId=...).
+    if (result.alerts.length > 0) {
+      const outreach = await getOutreachService().catch(() => null);
+      if (outreach) {
+        for (const alert of result.alerts) {
+          try {
+            const matchingRadarDraft = result.drafts.find((d) => d.id === alert.draftId);
+            const customRadarNote = [
+              alert.headline,
+              alert.diffSummary,
+              alert.suggestedOutreachAngle,
+              alert.historicalContext,
+            ]
+              .filter(Boolean)
+              .join(" | ");
+            await outreach.generateDraft({
+              preferredDraftId: alert.draftId,
+              rootDomain: alert.rootDomain,
+              scenario: "radar_strike",
+              language:
+                matchingRadarDraft?.language === "de" ||
+                matchingRadarDraft?.language === "en" ||
+                matchingRadarDraft?.language === "fr" ||
+                matchingRadarDraft?.language === "es" ||
+                matchingRadarDraft?.language === "ar" ||
+                matchingRadarDraft?.language === "ja"
+                  ? matchingRadarDraft.language
+                  : undefined,
+              customRadarNote,
+              useLlm: false,
+            });
+          } catch {
+            // non-fatal if account lacks a verified DMU email yet
+          }
+        }
+      }
+    }
+
     return jsonOk({
       ok: true,
       run: result.run,

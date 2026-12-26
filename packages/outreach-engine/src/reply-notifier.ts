@@ -61,7 +61,7 @@ export function buildHotReplyFeishuCardPayload(
   const appBaseUrl = options?.appBaseUrl ?? process.env.FTA_PUBLIC_BASE_URL ?? "http://localhost:3000";
   const inboxUrl = buildAbsoluteUrl(
     appBaseUrl,
-    `/outreach?tab=inbox&domain=${encodeURIComponent(item.rootDomain)}&replyId=${encodeURIComponent(item.id)}`,
+    `/outreach?view=inbox&domain=${encodeURIComponent(item.rootDomain)}&threadId=${encodeURIComponent(`thr_live_${item.id}`)}&replyId=${encodeURIComponent(item.id)}`,
   );
   const companyUrl = buildAbsoluteUrl(
     appBaseUrl,
@@ -172,7 +172,7 @@ export function buildHotReplyWeComPayload(
   const appBaseUrl = options?.appBaseUrl ?? process.env.FTA_PUBLIC_BASE_URL ?? "http://localhost:3000";
   const inboxUrl = buildAbsoluteUrl(
     appBaseUrl,
-    `/outreach?tab=inbox&domain=${encodeURIComponent(item.rootDomain)}&replyId=${encodeURIComponent(item.id)}`,
+    `/outreach?view=inbox&domain=${encodeURIComponent(item.rootDomain)}&threadId=${encodeURIComponent(`thr_live_${item.id}`)}&replyId=${encodeURIComponent(item.id)}`,
   );
   const badge =
     item.intent === "referral"

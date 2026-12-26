@@ -146,7 +146,11 @@ function buildSuggestedReplyDraft(params: {
   referredContact?: ReferredContact;
 }): { subject: string; draft: string } {
   const { intent, language, buyerName, originalSubject, supplier, referredContact } = params;
-  const firstName = buyerName.split(/\s+/)[0] || "there";
+  const nameTokens = buyerName.trim().split(/\s+/).filter(Boolean);
+  const firstName =
+    nameTokens.length >= 2 && /^(dr\.?|prof\.?|herr|frau|mr\.?|ms\.?|mrs\.?)$/i.test(nameTokens[0]!)
+      ? `${nameTokens[0]} ${nameTokens[nameTokens.length - 1]}`
+      : nameTokens[0] || "there";
   const supplierName = supplier.englishName || supplier.companyName;
   const senderName = supplier.senderName || "Alex Chen";
   const certs = supplier.certifications.slice(0, 4).join(", ") || "CE, PED & ISO 9001";

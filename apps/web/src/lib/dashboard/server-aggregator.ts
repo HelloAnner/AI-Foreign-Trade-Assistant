@@ -159,6 +159,29 @@ export function computeInboxCounts(threads: UnifiedInboxThread[]): InboxCountsSu
   };
 }
 
+function mapBackendReplyIntentToUi(
+  intent: string | undefined,
+  hasHardBounce: boolean,
+  fallback: InboxIntentCategory
+): InboxIntentCategory {
+  if (hasHardBounce) return "bounce";
+  switch (intent) {
+    case "positive_rfq":
+    case "referral":
+      return "positive_rfq";
+    case "question":
+      return "question";
+    case "not_now":
+      return "not_now";
+    case "auto_ooo":
+      return "auto_ooo";
+    case "unsubscribe":
+      return "unsubscribe";
+    default:
+      return fallback;
+  }
+}
+
 export async function getUnifiedInboxThreads(): Promise<{
   threads: UnifiedInboxThread[];
   counts: InboxCountsSummary;
@@ -169,28 +192,129 @@ export async function getUnifiedInboxThreads(): Promise<{
   const liveThreads: UnifiedInboxThread[] = [];
 
   try {
-    const accounts = await runtime.db.listAccounts();
+    const outreach = await getOutreachService().catch(() => null);
+    const [accounts, s5InboxItems, s5BounceAlerts] = await Promise.all([
+      runtime.db.listAccounts(),
+      outreach ? outreach.listInbox().catch(() => []) : Promise.resolve([]),
+      outreach ? outreach.listBounceAlerts().catch(() => []) : Promise.resolve([]),
+    ]);
+
+    const inboxByDomain = new Map<string, (typeof s5InboxItems)[number]>();
+    for (const item of s5InboxItems) {
+      if (!inboxByDomain.has(item.rootDomain)) {
+        inboxByDomain.set(item.rootDomain, item);
+      }
+    }
+    const bounceByDomain = new Map<string, (typeof s5BounceAlerts)[number]>();
+    for (const b of s5BounceAlerts) {
+      if (!bounceByDomain.has(b.rootDomain)) {
+        bounceByDomain.set(b.rootDomain, b);
+      }
+    }
+
     for (const acc of accounts) {
       const messages = await runtime.db.listMessages(acc.rootDomain);
       const inbound = messages.filter((m) => m.direction === "inbound");
-      if (inbound.length === 0) continue;
+      const s5Item = inboxByDomain.get(acc.rootDomain);
+      const bounceAlert = bounceByDomain.get(acc.rootDomain);
+      if (inbound.length === 0 && !s5Item && !bounceAlert) continue;
 
       const seq = await runtime.db.getSequence(acc.rootDomain);
       const contactsFile = await runtime.db.getDmuContacts(acc.rootDomain);
       const primary = contactsFile.contacts[0];
-      const latestIn = inbound[inbound.length - 1]!;
-      const detected = classifyInboundIntentHeuristic(latestIn.subject, latestIn.bodyText);
-      const intent: InboxIntentCategory =
-        seq?.replyIntent && seq.replyIntent !== "unknown"
-          ? (seq.replyIntent as InboxIntentCategory)
-          : detected.intent;
+      const latestIn = inbound[inbound.length - 1];
+      const latestSubject = s5Item?.subject ?? latestIn?.subject ?? `Re: ${acc.companyName}`;
+      const latestBody = s5Item?.cleanReplyText || s5Item?.bodyText || latestIn?.bodyText || "";
+      const detected = classifyInboundIntentHeuristic(latestSubject, latestBody);
+      const isHardBounce = Boolean(bounceAlert || latestIn?.isHardBounce);
+      const intent = mapBackendReplyIntentToUi(
+        s5Item?.intent ?? seq?.replyIntent,
+        isHardBounce,
+        detected.intent
+      );
 
       const cc = (acc.countryCode || "DE").toUpperCase();
-      const threadId = `thr_live_${acc.rootDomain.replace(/[^a-z0-9]/gi, "_")}`;
+      const threadId = s5Item?.id
+        ? `thr_live_${s5Item.id}`
+        : `thr_live_${acc.rootDomain.replace(/[^a-z0-9]/gi, "_")}`;
+
+      const cancelledFromSeq = seq
+        ? seq.steps
+            .filter((s) => s.status === "cancelled_by_reply" && s.stepKey !== "D0")
+            .map((s) => s.stepKey as "D3" | "D7" | "D14")
+        : [];
+      const cancelledFromItem = (s5Item?.cancelledStepKeys ?? []).filter(
+        (k): k is "D3" | "D7" | "D14" => k === "D3" || k === "D7" || k === "D14"
+      );
+      const cancelledSteps =
+        cancelledFromItem.length > 0
+          ? cancelledFromItem
+          : cancelledFromSeq.length > 0
+          ? cancelledFromSeq
+          : (["D3", "D7", "D14"] as Array<"D3" | "D7" | "D14">);
+
+      const receivedAt =
+        s5Item?.receivedAt ?? latestIn?.sentOrReceivedAt ?? bounceAlert?.detectedAt ?? new Date().toISOString();
+      const processedAt = s5Item?.processedAt ?? receivedAt;
+      const imapLatencySec = Math.max(
+        1,
+        Math.min(
+          90,
+          Math.round(Math.abs(Date.parse(processedAt) - Date.parse(receivedAt)) / 1000) || 12
+        )
+      );
+
+      const defaultDraftSubject =
+        s5Item?.suggestedReplySubject ||
+        (latestSubject.startsWith("Re:") ? latestSubject : `Re: ${latestSubject}`);
+      const defaultDraftBody =
+        s5Item?.suggestedReplyDraft ||
+        `Hi ${primary?.fullName?.split(" ")[0] || "there"},\n\nThank you for your reply regarding ${acc.companyName}. We have prepared the requested technical details, TÜV PED / EN 10204 3.1 documentation, and tiered delivery options for your review.\n\nWould you like us to arrange a brief 15-minute engineering call this week?\n\nBest regards,\nDavid Chen`;
+
+      const threadMessages: UnifiedInboxMessage[] =
+        messages.length > 0
+          ? messages.map((m) => ({
+              id: m.id,
+              direction: m.direction,
+              from: m.from,
+              to: m.to,
+              subject: m.subject,
+              bodyText: m.bodyText,
+              timestamp: m.sentOrReceivedAt,
+              rfcMessageId: m.rfcMessageId,
+              inReplyTo: m.inReplyTo,
+              attachments: m.attachments.map((a) => a.filename),
+            }))
+          : s5Item
+          ? [
+              {
+                id: s5Item.messageId,
+                direction: "inbound",
+                from: s5Item.fromEmail,
+                to: s5Item.toEmail || "sales@huafa-valves.com",
+                subject: s5Item.subject,
+                bodyText: s5Item.bodyText,
+                timestamp: s5Item.receivedAt,
+                rfcMessageId: s5Item.rfcMessageId,
+                inReplyTo: s5Item.inReplyTo,
+                attachments: [],
+              },
+            ]
+          : [];
+
+      const topBackup = bounceAlert?.backupContacts[0];
+      const derivedStatus: UnifiedInboxThread["status"] =
+        s5Item?.status === "replied"
+          ? "replied"
+          : s5Item?.status === "archived"
+          ? "archived"
+          : intent === "unsubscribe" || intent === "auto_ooo"
+          ? "auto_handled"
+          : "needs_reply";
 
       liveThreads.push({
         id: threadId,
-        sequenceId: seq?.id ?? `seq_${acc.rootDomain}`,
+        sequenceId: s5Item?.sequenceId ?? seq?.id ?? `seq_${acc.rootDomain}`,
         rootDomain: acc.rootDomain,
         companyName: acc.companyName,
         countryCode: cc,
@@ -198,54 +322,53 @@ export async function getUnifiedInboxThreads(): Promise<{
         grade: acc.grade,
         sourceLabel: acc.sources.join(" + ") || "工作区真买家",
         contactId: primary?.id ?? `dmu_${acc.rootDomain}`,
-        contactName: primary?.fullName ?? acc.companyName,
+        contactName: s5Item?.fromName || primary?.fullName || acc.companyName,
         contactTitle: primary?.title ?? "Procurement Lead",
-        contactEmail: latestIn.from,
+        contactEmail: s5Item?.fromEmail ?? latestIn?.from ?? bounceAlert?.bouncedEmail ?? primary?.email ?? `procurement@${acc.rootDomain}`,
         contactWhatsapp: primary?.whatsapp,
-        senderEmail: latestIn.to,
+        senderEmail: s5Item?.toEmail || latestIn?.to || "sales@huafa-valves.com",
         intent,
-        intentConfidence: detected.confidence,
-        intentSummaryZh: detected.summary,
-        status:
-          intent === "unsubscribe" || intent === "auto_ooo" ? "auto_handled" : "needs_reply",
-        unread: true,
+        intentConfidence: s5Item ? Math.round(s5Item.intentConfidence * 100) : detected.confidence,
+        intentSummaryZh: s5Item?.intentSummaryZh || detected.summary,
+        status: derivedStatus,
+        unread: s5Item ? s5Item.status === "unread" : true,
         circuitBroken: seq?.status === "replied_circuit_broken" || intent !== "auto_ooo",
-        circuitBrokenAt: seq?.circuitBrokenAt ?? latestIn.sentOrReceivedAt,
-        imapLatencySec: 42,
-        cancelledSteps: seq
-          ? seq.steps
-              .filter((s) => s.status === "cancelled_by_reply" && s.stepKey !== "D0")
-              .map((s) => s.stepKey as "D3" | "D7" | "D14")
-          : ["D3", "D7", "D14"],
-        feishuPushed: intent === "positive_rfq" || intent === "question",
-        feishuPushedAt: latestIn.sentOrReceivedAt,
-        autoActionNote: "IMAP 监听实时捕获真实回信并落盘 data/companies/*/outreach/messages.jsonl",
-        lastMessageAt: latestIn.sentOrReceivedAt,
+        circuitBrokenAt: seq?.circuitBrokenAt ?? processedAt,
+        imapLatencySec,
+        cancelledSteps,
+        feishuPushed: s5Item
+          ? s5Item.feishuPushed
+          : intent === "positive_rfq" || intent === "question",
+        feishuPushedAt:
+          s5Item?.notificationDeliveries?.[0]?.deliveredAt ?? processedAt,
+        autoActionNote: s5Item
+          ? `IMAP 三键级联匹配(${s5Item.matchMethod}) · ${s5Item.suggestedAction || "已原子熔断后续序列并生成 S0-A 草稿"}`
+          : "IMAP 监听实时捕获真实回信并落盘 data/companies/*/outreach/messages.jsonl",
+        backupDmuSuggestion: topBackup
+          ? {
+              fullName: topBackup.fullName,
+              title: topBackup.title || "Backup Procurement Contact",
+              email: topBackup.email,
+              confidenceScore: topBackup.confidenceScore,
+              switched: bounceAlert?.status === "switched",
+            }
+          : undefined,
+        suppressionSynced: Boolean(s5Item?.suppressedEmail || intent === "unsubscribe"),
+        lastMessageAt: receivedAt,
         dataOrigin: "live_imap",
-        messages: messages.map((m) => ({
-          id: m.id,
-          direction: m.direction,
-          from: m.from,
-          to: m.to,
-          subject: m.subject,
-          bodyText: m.bodyText,
-          timestamp: m.sentOrReceivedAt,
-          rfcMessageId: m.rfcMessageId,
-          inReplyTo: m.inReplyTo,
-          attachments: m.attachments.map((a) => a.filename),
-        })),
+        messages: threadMessages,
         aiDrafts: [
           {
             id: `draft_live_${threadId}`,
             label: "A6 智能回复建议（直连 S0-A 画像）",
             tone: "engineering_consultant",
             language: cc === "DE" || cc === "AT" || cc === "CH" ? "DE" : "EN",
-            subject: latestIn.subject.startsWith("Re:")
-              ? latestIn.subject
-              : `Re: ${latestIn.subject}`,
-            bodyText: `Hi ${primary?.fullName?.split(" ")[0] || "there"},\n\nThank you for your reply regarding ${acc.companyName}. We have prepared the requested technical details, TÜV PED / EN 10204 3.1 documentation, and tiered delivery options for your review.\n\nWould you like us to arrange a brief 15-minute engineering call this week?\n\nBest regards,\nDavid Chen`,
+            subject: defaultDraftSubject,
+            bodyText: defaultDraftBody,
             recommendedAttachments: ["TUV_PED_2014_68_EU_316L_Hydrostatic_Report.pdf"],
-            reasoningSummary: "基于真实入站回信内容与我方 S0-A 认证/交期参数生成的专业首回草稿",
+            reasoningSummary:
+              s5Item?.suggestedAction ||
+              "基于真实入站回信内容与我方 S0-A 认证/交期参数生成的专业首回草稿",
           },
         ],
       });
@@ -283,7 +406,12 @@ export async function getUnifiedInboxThreads(): Promise<{
     };
   });
 
-  merged.sort((a, b) => Date.parse(b.lastMessageAt) - Date.parse(a.lastMessageAt));
+  merged.sort((a, b) => {
+    if (a.dataOrigin !== b.dataOrigin) {
+      return a.dataOrigin === "live_imap" ? -1 : 1;
+    }
+    return Date.parse(b.lastMessageAt) - Date.parse(a.lastMessageAt);
+  });
 
   const dataMode =
     liveThreads.length > 0
@@ -398,6 +526,36 @@ export async function applyInboxThreadAction(input: {
 
   state.updatedAt = now;
   await writePersistedInboxActions(runtime.dataDir, state);
+
+  // Sync status / backup-DMU switch back to D5.1 S5 outreach-engine store when this is a live IMAP reply
+  try {
+    const outreach = await getOutreachService();
+    const replyId = input.threadId.startsWith("thr_live_")
+      ? input.threadId.slice("thr_live_".length)
+      : undefined;
+    if (input.action === "switch_backup_dmu") {
+      await outreach
+        .switchBouncedContact({ rootDomain: target.rootDomain, resume: true })
+        .catch(() => null);
+    }
+    if (replyId) {
+      const nextS5Status =
+        input.action === "mark_read"
+          ? "reviewed"
+          : input.action === "archive"
+          ? "archived"
+          : "replied";
+      await outreach
+        .updateInboxItem(replyId, {
+          status: nextS5Status,
+          ...(input.subject ? { suggestedReplySubject: input.subject } : {}),
+          ...(input.bodyText ? { suggestedReplyDraft: input.bodyText } : {}),
+        })
+        .catch(() => null);
+    }
+  } catch {
+    // non-fatal for demo showcase threads
+  }
 
   const refreshed = await getUnifiedInboxThreads();
   const updated = refreshed.threads.find((t) => t.id === input.threadId)!;
@@ -531,7 +689,10 @@ export async function buildDashboardOverview(): Promise<DashboardOverviewData> {
   }
 
   if (radarData && radarData.alerts.length > 0) {
-    for (const al of radarData.alerts.filter((a) => a.status !== "dismissed").slice(0, 2)) {
+    const seenRadarDomains = new Set<string>();
+    for (const al of radarData.alerts.filter((a) => a.status !== "dismissed")) {
+      if (seenRadarDomains.has(al.rootDomain)) continue;
+      seenRadarDomains.add(al.rootDomain);
       liveTodos.push({
         id: `todo_radar_${al.id}`,
         priority: al.severity === "high" ? "high" : "normal",
@@ -546,6 +707,7 @@ export async function buildDashboardOverview(): Promise<DashboardOverviewData> {
         ctaLabel: "2步审核追击",
         timestamp: al.createdAt,
       });
+      if (seenRadarDomains.size >= 2) break;
     }
   }
 
@@ -557,8 +719,24 @@ export async function buildDashboardOverview(): Promise<DashboardOverviewData> {
           ...seed.todos.filter((s) => !liveTodos.some((l) => l.domain === s.domain)),
         ].slice(0, 4);
 
-  // Build real + blended live activities
+  // Build real + blended live activities (IMAP replies + Radar alerts)
   const liveActivities: LiveActivityItem[] = [];
+  if (outreachBoard && outreachBoard.inboxSummary?.recent?.length > 0) {
+    for (const rep of outreachBoard.inboxSummary.recent.slice(0, 2)) {
+      liveActivities.push({
+        id: `act_live_imap_${rep.id}`,
+        kind: "imap_reply",
+        badge: rep.feishuPushed ? "IMAP熔断 · 飞书秒推" : "IMAP回信熔断",
+        title: `${rep.companyName} 回信（${rep.intentSummaryZh.slice(0, 28)}）`,
+        detail: `三键匹配(${rep.matchMethod}) · 自动取消 ${rep.cancelledStepKeys.join("/") || "D3/D7/D14"} · 置信度 ${Math.round(rep.intentConfidence * 100)}%`,
+        domain: rep.rootDomain,
+        contactEmail: rep.fromEmail,
+        href: `/outreach?view=inbox&threadId=${encodeURIComponent(`thr_live_${rep.id}`)}`,
+        timestamp: rep.receivedAt,
+        tone: rep.intent === "positive_rfq" || rep.intent === "referral" ? "clay" : "cobalt",
+      });
+    }
+  }
   if (radarData && radarData.alerts.length > 0) {
     const topAl = radarData.alerts[0]!;
     liveActivities.push({

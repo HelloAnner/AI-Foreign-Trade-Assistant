@@ -793,6 +793,25 @@ interface BackendBoardResponse {
       }>;
       hardBounceRatePct: number;
     };
+    columns?: {
+      in_progress?: Array<{
+        rootDomain: string;
+        companyName: string;
+        contactEmail: string;
+        status: string;
+        currentStepIndex: number;
+        timezone: string;
+        updatedAt: string;
+      }>;
+      replied_circuit_broken?: Array<{
+        rootDomain: string;
+        companyName: string;
+        contactEmail: string;
+        replyIntent?: string;
+        circuitBrokenAt?: string;
+        updatedAt: string;
+      }>;
+    };
     drafts: BackendOutreachDraft[];
     jobs: BackendOutreachJob[];
     availablePdfAssets: Array<{
@@ -809,7 +828,8 @@ interface BackendBoardResponse {
 function mapBackendDraftToUi(
   draft: BackendOutreachDraft,
   job?: BackendOutreachJob,
-  defaultSenderEmail?: string
+  defaultSenderEmail?: string,
+  repliedInfo?: { replyIntent?: string; circuitBrokenAt?: string }
 ): OutreachReviewItem {
   const cc = (draft.countryCode || "DE").toUpperCase();
   const uiScenario = mapBackendScenarioToUi(draft.scenario);
@@ -817,7 +837,11 @@ function mapBackendDraftToUi(
   let sequenceStatus: OutreachReviewItem["sequenceStatus"] = "draft_review";
   let d0Status: "draft" | "scheduled" | "sent" | "failed" = "draft";
 
-  if (job?.status === "sent" || draft.status === "sent") {
+  if ((job?.status === "sent" || draft.status === "sent") && repliedInfo) {
+    boardColumn = "replied_broken";
+    sequenceStatus = "replied_circuit_broken";
+    d0Status = "sent";
+  } else if (job?.status === "sent" || draft.status === "sent") {
     boardColumn = "followup_active";
     sequenceStatus = "in_progress";
     d0Status = "sent";
@@ -895,6 +919,10 @@ function mapBackendDraftToUi(
     customAttachments,
     scheduledAt: job?.scheduledAt,
     jitterSec: job?.jitterDelaySec,
+    circuitBrokenAt: repliedInfo?.circuitBrokenAt,
+    aiReplySuggestion: repliedInfo
+      ? `IMAP 捕获回信（意向：${repliedInfo.replyIntent || "positive_rfq"}），D3/D7/D14 已自动熔断`
+      : undefined,
     steps: [
       {
         stepKey: "D0",
@@ -910,9 +938,27 @@ function mapBackendDraftToUi(
           .map((a) => a.filename),
         channel: "email",
       },
-      { stepKey: "D3", dayOffset: 3, angleLabel: "补送 PED 材质证书", status: "pending", channel: "email" },
-      { stepKey: "D7", dayOffset: 7, angleLabel: "欧盟同行交付案例", status: "pending", channel: "email" },
-      { stepKey: "D14", dayOffset: 14, angleLabel: "优雅收尾破冰", status: "pending", channel: "email" },
+      {
+        stepKey: "D3",
+        dayOffset: 3,
+        angleLabel: "补送 PED 材质证书",
+        status: repliedInfo ? "cancelled_by_reply" : "pending",
+        channel: "email",
+      },
+      {
+        stepKey: "D7",
+        dayOffset: 7,
+        angleLabel: "欧盟同行交付案例",
+        status: repliedInfo ? "cancelled_by_reply" : "pending",
+        channel: "email",
+      },
+      {
+        stepKey: "D14",
+        dayOffset: 14,
+        angleLabel: "优雅收尾破冰",
+        status: repliedInfo ? "cancelled_by_reply" : "pending",
+        channel: "email",
+      },
     ],
     createdAt: draft.createdAt,
     updatedAt: draft.updatedAt,
@@ -1018,10 +1064,17 @@ export async function fetchOutreachState(): Promise<{
   const res = await probeJson<BackendBoardResponse>("/api/outreach/board");
 
   if (res.ok && res.data.ok && res.data.board) {
-    const { drafts, jobs, quota } = res.data.board;
+    const { drafts, jobs, quota, columns } = res.data.board;
     const jobByDraft = new Map<string, BackendOutreachJob>();
     for (const j of jobs) {
       jobByDraft.set(j.draftId, j);
+    }
+    const repliedByDomain = new Map<string, { replyIntent?: string; circuitBrokenAt?: string }>();
+    for (const r of columns?.replied_circuit_broken ?? []) {
+      repliedByDomain.set(r.rootDomain, {
+        replyIntent: r.replyIntent,
+        circuitBrokenAt: r.circuitBrokenAt,
+      });
     }
 
     const mappedQuotas: SenderMailboxQuota[] =
@@ -1042,7 +1095,7 @@ export async function fetchOutreachState(): Promise<{
     if (drafts.length > 0) {
       const defaultSender = mappedQuotas[0]?.email;
       const mappedItems = drafts.map((d) =>
-        mapBackendDraftToUi(d, jobByDraft.get(d.id), defaultSender)
+        mapBackendDraftToUi(d, jobByDraft.get(d.id), defaultSender, repliedByDomain.get(d.rootDomain))
       );
       saveOutreachStateLocal(mappedItems, mappedQuotas);
       return {

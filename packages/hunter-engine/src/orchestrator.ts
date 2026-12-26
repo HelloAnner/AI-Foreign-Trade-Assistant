@@ -982,6 +982,22 @@ export class HunterOrchestrator {
       totalTokens += s2.tokensUsed ?? 0;
 
       // Persist AccountProfile + verified EvidenceItems atomically into FileWorkspaceDb
+      // Enforce deterministic grade-score alignment (A>=80, B>=65, C>=50, D<50).
+      // When A3 DMU verification is active, cap A2's provisional pre-A3 grade at "B"
+      // so an unverified LLM dmuReachability estimate never locks a <80 company at Grade A
+      // via monotonic grade merging before A3 computes the true final score.
+      const alignedS2Grade =
+        s2.tier === "D"
+          ? "D"
+          : s2.scores.total >= 80
+            ? this.a3Hook
+              ? "B"
+              : "A"
+            : s2.scores.total >= 65
+              ? "B"
+              : s2.scores.total >= 50
+                ? "C"
+                : "D";
       const countryProf = resolveCountryProfile(s2.countryCode);
       const account = await this.runtime.db.upsertAccount({
         rootDomain,
@@ -992,7 +1008,7 @@ export class HunterOrchestrator {
         tradeBloc: countryProf.tradeBloc,
         preferredLanguage: countryProf.primaryLanguage,
         channelTier: s2.channelTier,
-        grade: s2.tier,
+        grade: alignedS2Grade,
         score: {
           total: s2.scores.total,
           categoryFit: s2.scores.categoryFit,
