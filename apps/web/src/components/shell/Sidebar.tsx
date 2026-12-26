@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -17,6 +17,7 @@ import {
   Users,
 } from "lucide-react";
 import { useWorkspace } from "@/contexts/workspace-context";
+import { getGlobalRadarAndOutreachCounts } from "@/lib/radar-outreach/client";
 import { cn, PillBadge, type BadgeTone } from "@/components/ui/primitives";
 
 interface NavEntry {
@@ -32,6 +33,15 @@ interface NavEntry {
 export function Sidebar() {
   const pathname = usePathname();
   const { supplierDiagnostics, icp, connectedChannelCount, totalEnabledChannels } = useWorkspace();
+  const [liveCounts, setLiveCounts] = useState<{
+    activeAlerts: number;
+    draftPending: number;
+    repliedCount: number;
+  } | null>(null);
+
+  useEffect(() => {
+    setLiveCounts(getGlobalRadarAndOutreachCounts());
+  }, [pathname]);
 
   const dmuActiveCount = icp.dmuRoles.filter(
     (r) => r.enabled && r.priority !== "AVOID_GATEKEEPER"
@@ -118,7 +128,7 @@ export function Sidebar() {
           label: "跟进与发信看板",
           href: "/outreach",
           icon: Send,
-          badge: "3 回信",
+          badge: liveCounts ? `${liveCounts.draftPending} 待审` : "6 待审",
           badgeTone: "clay",
           featuredAccent: "clay",
         },
@@ -127,7 +137,7 @@ export function Sidebar() {
           label: "大客户监控雷达",
           href: "/radar",
           icon: Radar,
-          badge: "2 异动",
+          badge: liveCounts ? `${liveCounts.activeAlerts} 异动` : "5 异动",
           badgeTone: "fig",
         },
       ],
