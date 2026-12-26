@@ -58,6 +58,14 @@ describe("D6.1 Production Hardening — Auth Middleware, Security Headers, Healt
     const healthRes = await middleware(new NextRequest("https://trade.example.com/api/health"));
     expect(healthRes.status).toBe(200);
     expect(healthRes.headers.get("X-Content-Type-Options")).toBe("nosniff");
+
+    const trialRes = await middleware(new NextRequest("https://trade.example.com/trial.html"));
+    expect(trialRes.status).toBe(200);
+
+    const pdfDownloadRes = await middleware(
+      new NextRequest("https://trade.example.com/downloads/waimao-ai-checklist-cta.pdf"),
+    );
+    expect(pdfDownloadRes.status).toBe(200);
   });
 
   it("allows authenticated HttpOnly JWT session cookie and scoped booth_qr token on proposal PDFs", async () => {

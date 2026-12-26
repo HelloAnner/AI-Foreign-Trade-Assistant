@@ -281,6 +281,8 @@ const INDUSTRIAL_CATEGORY_LEXICON: CategoryTranslationEntry[] = [
       "process control valve",
       "safety relief valve",
       "valve distributor Germany",
+      "solenoid valve actuator",
+      "diaphragm pinch valve",
     ],
     de: [
       "Industriearmaturen",
@@ -294,7 +296,11 @@ const INDUSTRIAL_CATEGORY_LEXICON: CategoryTranslationEntry[] = [
       "Armaturenbau",
       "Armaturenhandel",
       "Fluidtechnik",
-      "Rohrleitungsbau",
+      "Magnetventil",
+      "Membranventil",
+      "Stellantriebe",
+      "Edelstahlarmaturen",
+      "Absperrschieber",
     ],
     fr: ["robinetterie industrielle", "vanne à boisseau sphérique", "vanne papillon", "vannes industrielles"],
     nl: ["industriële afsluiters", "kogelkraan", "vlinderklep", "procesafsluiters"],
@@ -316,8 +322,23 @@ const INDUSTRIAL_CATEGORY_LEXICON: CategoryTranslationEntry[] = [
   },
   {
     matchPatterns: [/汽配|汽车零部|刹车|减震|悬挂|底盘|auto part|brake|suspension|chassis|kfz/i],
-    english: ["automotive aftermarket parts", "brake components", "chassis suspension parts"],
-    de: ["KFZ Ersatzteile", "Autoteile", "Bremsenteile", "Fahrwerksteile"],
+    english: [
+      "automotive aftermarket parts",
+      "brake components",
+      "chassis suspension parts",
+      "automotive supplier Germany",
+      "powertrain drivetrain components",
+    ],
+    de: [
+      "KFZ Ersatzteile",
+      "Autoteile",
+      "Bremsenteile",
+      "Fahrwerksteile",
+      "Automobilzulieferer",
+      "Antriebstechnik",
+      "Motorenteile",
+      "Kupplungstechnik",
+    ],
     fr: ["pièces détachées automobiles", "pièces auto", "freinage"],
     nl: ["auto-onderdelen", "remonderdelen"],
     it: ["ricambi auto", "componenti frenanti"],
@@ -327,8 +348,23 @@ const INDUSTRIAL_CATEGORY_LEXICON: CategoryTranslationEntry[] = [
   },
   {
     matchPatterns: [/灯|照明|led|工矿灯|投光灯|路灯|lighting|luminaire|leuchten/i],
-    english: ["commercial LED lighting", "industrial high bay luminaire", "architectural lighting"],
-    de: ["Industrieleuchten", "LED Hallenleuchten", "Objektbeleuchtung", "Lichttechnik"],
+    english: [
+      "commercial LED lighting",
+      "industrial high bay luminaire",
+      "architectural lighting",
+      "LED luminaire manufacturer Germany",
+      "outdoor street lighting luminaire",
+    ],
+    de: [
+      "Industrieleuchten",
+      "LED Hallenleuchten",
+      "Objektbeleuchtung",
+      "Lichttechnik",
+      "Leuchtenhersteller",
+      "Außenbeleuchtung",
+      "Bürobeleuchtung",
+      "Notbeleuchtung",
+    ],
     fr: ["éclairage industriel LED", "luminaires professionnels", "projecteur LED"],
     nl: ["industriële LED verlichting", "lichttechniek"],
     it: ["illuminazione industriale LED", "apparecchi di illuminazione"],
@@ -573,7 +609,7 @@ export async function expandMultilingualQueryPack(
       ]
         .filter(Boolean)
         .join(" "),
-      nativeTerms: nativeTerms.slice(0, 3),
+      nativeTerms: nativeTerms.slice(0, 4),
       channelAnchors: country.buyerChannels.brandOem,
       negativeOperators: negativeOps,
     },
@@ -591,7 +627,7 @@ export async function expandMultilingualQueryPack(
       ]
         .filter(Boolean)
         .join(" "),
-      nativeTerms: nativeTerms.length >= 6 ? nativeTerms.slice(3, 6) : nativeTerms.slice(0, 3),
+      nativeTerms: nativeTerms.length >= 8 ? nativeTerms.slice(4, 8) : nativeTerms.slice(0, 4),
       channelAnchors: country.buyerChannels.distributorWholesaler,
       negativeOperators: negativeOps,
     },
@@ -609,7 +645,7 @@ export async function expandMultilingualQueryPack(
       ]
         .filter(Boolean)
         .join(" "),
-      nativeTerms: nativeTerms.length >= 9 ? nativeTerms.slice(6, 9) : nativeTerms.slice(0, 4),
+      nativeTerms: nativeTerms.length >= 12 ? nativeTerms.slice(8, 12) : nativeTerms.slice(0, 4),
       channelAnchors: country.buyerChannels.epcSystem,
       negativeOperators: negativeOps,
     },
@@ -627,7 +663,7 @@ export async function expandMultilingualQueryPack(
       ]
         .filter(Boolean)
         .join(" "),
-      nativeTerms: englishTerms.slice(0, 4),
+      nativeTerms: englishTerms.slice(0, 5),
       channelAnchors: ["distributor", "stockist", "importer"],
       negativeOperators: negativeOps,
     },
@@ -637,7 +673,7 @@ export async function expandMultilingualQueryPack(
       language: country.primaryLanguage,
       channel: "map",
       query: `${primaryNative} ${country.buyerChannels.distributorWholesaler[0] ?? "distributor"} ${country.industrialClusters[0] ?? country.countryNameLocal}`,
-      nativeTerms: nativeTerms.length >= 10 ? nativeTerms.slice(9, 12) : nativeTerms.slice(0, 3),
+      nativeTerms: nativeTerms.length >= 13 ? nativeTerms.slice(12, 16) : nativeTerms.slice(0, 4),
       channelAnchors: country.buyerChannels.distributorWholesaler.slice(0, 2),
       negativeOperators: [],
       regionHint: country.industrialClusters.join(", "),

@@ -107,9 +107,11 @@ export async function middleware(req: NextRequest) {
     return applySecurityHeaders(NextResponse.next());
   }
 
-  // Public health & authentication endpoints
+  // Public health, authentication & launch trial landing endpoints
   if (
     pathname === "/login" ||
+    pathname === "/trial.html" ||
+    pathname.startsWith("/downloads/") ||
     pathname === "/api/health" ||
     pathname === "/api/auth/login" ||
     pathname === "/api/auth/logout" ||
