@@ -11,6 +11,7 @@ const nextConfig: NextConfig = {
     "@fta/s0-playbook",
     "@fta/contact-score",
     "@fta/hunter-engine",
+    "@fta/radar-engine",
   ],
   serverExternalPackages: [
     "@mariozechner/pi-agent-core",

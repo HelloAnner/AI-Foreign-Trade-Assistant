@@ -495,6 +495,41 @@ export class FileWorkspaceDb {
     return file?.items ?? [];
   }
 
+  async getWatchlistItem(domainOrId: string): Promise<RadarWatchlistItem | null> {
+    const items = await this.listWatchlist();
+    const norm = normalizeRootDomain(domainOrId);
+    return (
+      items.find(
+        (item) =>
+          item.id === domainOrId ||
+          item.rootDomain === domainOrId.toLowerCase() ||
+          (norm && item.rootDomain === norm),
+      ) ?? null
+    );
+  }
+
+  async removeWatchlistItem(domainOrId: string): Promise<boolean> {
+    return this.lock.run("radar:watchlist", async () => {
+      const filePath = path.join(this.dataDir, "radar", "watchlist.json");
+      const now = new Date().toISOString();
+      const file =
+        (await readJsonFile(filePath, RadarWatchlistFileSchema)) ??
+        RadarWatchlistFileSchema.parse({ items: [], updatedAt: now });
+      const norm = normalizeRootDomain(domainOrId);
+      const before = file.items.length;
+      file.items = file.items.filter(
+        (item) =>
+          item.id !== domainOrId &&
+          item.rootDomain !== domainOrId.toLowerCase() &&
+          (!norm || item.rootDomain !== norm),
+      );
+      if (file.items.length === before) return false;
+      file.updatedAt = now;
+      await atomicWriteJson(filePath, file);
+      return true;
+    });
+  }
+
   async saveRadarSnapshot(snapshot: RadarSnapshot): Promise<RadarSnapshot> {
     const { rootDomain, dir } = this.resolveCompanyDir(snapshot.rootDomain);
     return this.lock.run(`company:${rootDomain}`, async () => {
