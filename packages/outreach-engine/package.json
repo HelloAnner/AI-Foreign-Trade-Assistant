@@ -23,6 +23,7 @@
     "@fta/hunter-engine": "*",
     "@fta/s0-playbook": "*",
     "@fta/shared": "*",
+    "imapflow": "^1.0.180",
     "nodemailer": "^6.10.0",
     "zod": "^3.24.2"
   },

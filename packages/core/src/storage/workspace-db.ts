@@ -575,13 +575,20 @@ export class FileWorkspaceDb {
   }
 
   /**
-   * Hard IMAP reply circuit breaker (PDF #1 Sec 5.2):
+   * Hard IMAP reply circuit breaker (PDF #1 Sec 5.2 & PDF #3 Sec 5.2):
    * Acquires per-domain lock and atomically cancels ALL pending/scheduled follow-up steps (D3/D7/D14).
    */
   async circuitBreakSequenceByReply(
     domainOrUrl: string,
     inboundMessageId: string,
     replyIntent: OutreachSequence["replyIntent"] = "positive_rfq",
+    options?: {
+      targetStatus?: "replied_circuit_broken" | "unsubscribed" | "paused";
+      repliedByEmail?: string;
+      matchMethod?: OutreachSequence["matchMethod"];
+      pausedReason?: string;
+      accountStatus?: AccountProfile["status"];
+    },
   ): Promise<OutreachSequence | null> {
     const { rootDomain, dir } = this.resolveCompanyDir(domainOrUrl);
     return this.lock.run(`company:${rootDomain}`, async () => {
@@ -596,24 +603,180 @@ export class FileWorkspaceDb {
           : step,
       );
 
+      const resolvedStatus =
+        options?.targetStatus ??
+        (replyIntent === "unsubscribe"
+          ? "unsubscribed"
+          : replyIntent === "not_now"
+            ? "paused"
+            : "replied_circuit_broken");
+
       const updated = OutreachSequenceSchema.parse({
         ...seq,
-        status: "replied_circuit_broken",
+        status: resolvedStatus,
         steps: updatedSteps,
         circuitBrokenAt: now,
         circuitBrokenByMessageId: inboundMessageId,
+        repliedByEmail: options?.repliedByEmail ?? seq.repliedByEmail,
+        matchMethod: options?.matchMethod ?? seq.matchMethod,
+        pausedReason: options?.pausedReason ?? seq.pausedReason,
         replyIntent,
         updatedAt: now,
       });
 
       await atomicWriteJson(seqPath, updated);
 
-      // Also update account status to replied
+      // Update account status to replied (or caller-provided status)
       const profilePath = path.join(dir, "profile.json");
       const profile = await readJsonFile(profilePath, AccountProfileSchema);
       if (profile) {
-        await atomicWriteJson(profilePath, { ...profile, status: "replied", updatedAt: now });
+        const nextAccountStatus =
+          options?.accountStatus ?? (replyIntent === "unsubscribe" ? "archived" : "replied");
+        await atomicWriteJson(profilePath, { ...profile, status: nextAccountStatus, updatedAt: now });
       }
+      await this.refreshIndexEntry(rootDomain);
+      return updated;
+    });
+  }
+
+  /**
+   * Postpones the next pending/scheduled follow-up step upon detecting an Auto-Submitted / OOO reply.
+   * Never circuit-breaks or marks the buyer as replied.
+   */
+  async postponeNextSequenceStep(
+    domainOrUrl: string,
+    postponedUntilIso: string,
+  ): Promise<OutreachSequence | null> {
+    const { rootDomain, dir } = this.resolveCompanyDir(domainOrUrl);
+    return this.lock.run(`company:${rootDomain}`, async () => {
+      const seqPath = path.join(dir, "outreach", "seq.json");
+      const seq = await readJsonFile(seqPath, OutreachSequenceSchema);
+      if (!seq) return null;
+      if (seq.status === "replied_circuit_broken" || seq.status === "unsubscribed" || seq.status === "completed") {
+        return seq;
+      }
+
+      const now = new Date().toISOString();
+      const targetMs = Date.parse(postponedUntilIso);
+      let shiftedFirst = false;
+
+      const updatedSteps = seq.steps.map((step) => {
+        if (step.status !== "pending" && step.status !== "scheduled") return step;
+        if (!shiftedFirst) {
+          shiftedFirst = true;
+          return {
+            ...step,
+            scheduledAt: postponedUntilIso,
+          };
+        }
+        // Keep downstream steps ordered cleanly after the postponed step
+        if (step.scheduledAt && Number.isFinite(targetMs) && Date.parse(step.scheduledAt) <= targetMs) {
+          const offsetDays = Math.max(3, step.dayOffset);
+          return {
+            ...step,
+            scheduledAt: new Date(targetMs + offsetDays * 86_400_000).toISOString(),
+          };
+        }
+        return step;
+      });
+
+      const updated = OutreachSequenceSchema.parse({
+        ...seq,
+        steps: updatedSteps,
+        oooPostponedUntil: postponedUntilIso,
+        updatedAt: now,
+      });
+
+      await atomicWriteJson(seqPath, updated);
+      await this.refreshIndexEntry(rootDomain);
+      return updated;
+    });
+  }
+
+  /**
+   * Pauses an active sequence upon receiving a DSN/550 hard bounce and records the bounced email +
+   * top ranked backup DMU contact suggestion for 1-click contact swap on Page 08.
+   */
+  async pauseSequenceForHardBounce(
+    domainOrUrl: string,
+    bouncedEmail: string,
+    suggestedBackupContactId?: string,
+    reason = "hard_bounce_550",
+  ): Promise<OutreachSequence | null> {
+    const { rootDomain, dir } = this.resolveCompanyDir(domainOrUrl);
+    return this.lock.run(`company:${rootDomain}`, async () => {
+      const seqPath = path.join(dir, "outreach", "seq.json");
+      const seq = await readJsonFile(seqPath, OutreachSequenceSchema);
+      if (!seq) return null;
+
+      const now = new Date().toISOString();
+      const updatedSteps = seq.steps.map((step) =>
+        step.status === "scheduled"
+          ? { ...step, status: "pending" as const, error: `Paused after hard bounce on ${bouncedEmail}` }
+          : step,
+      );
+
+      const updated = OutreachSequenceSchema.parse({
+        ...seq,
+        status: "paused",
+        pausedReason: reason,
+        bouncedEmail: bouncedEmail.trim().toLowerCase(),
+        suggestedBackupContactId,
+        steps: updatedSteps,
+        updatedAt: now,
+      });
+
+      await atomicWriteJson(seqPath, updated);
+      await this.refreshIndexEntry(rootDomain);
+      return updated;
+    });
+  }
+
+  /**
+   * Switches a paused/bounced sequence to a verified backup DMU contact and optionally resumes it.
+   */
+  async switchSequenceContact(
+    domainOrUrl: string,
+    newContactId: string,
+    newContactEmail: string,
+    options?: { resume?: boolean; nextScheduledAt?: string },
+  ): Promise<OutreachSequence | null> {
+    const { rootDomain, dir } = this.resolveCompanyDir(domainOrUrl);
+    return this.lock.run(`company:${rootDomain}`, async () => {
+      const seqPath = path.join(dir, "outreach", "seq.json");
+      const seq = await readJsonFile(seqPath, OutreachSequenceSchema);
+      if (!seq) return null;
+
+      const now = new Date().toISOString();
+      const resume = options?.resume ?? true;
+      let rescheduledNext = false;
+
+      const updatedSteps = seq.steps.map((step) => {
+        if (step.status === "failed" || (step.status === "pending" && !rescheduledNext)) {
+          rescheduledNext = true;
+          return {
+            ...step,
+            status: "pending" as const,
+            error: undefined,
+            scheduledAt: options?.nextScheduledAt ?? step.scheduledAt ?? now,
+          };
+        }
+        return step;
+      });
+
+      const updated = OutreachSequenceSchema.parse({
+        ...seq,
+        contactId: newContactId,
+        contactEmail: newContactEmail.trim().toLowerCase(),
+        status: resume ? "in_progress" : seq.status,
+        pausedReason: resume ? undefined : seq.pausedReason,
+        bouncedEmail: undefined,
+        suggestedBackupContactId: undefined,
+        steps: updatedSteps,
+        updatedAt: now,
+      });
+
+      await atomicWriteJson(seqPath, updated);
       await this.refreshIndexEntry(rootDomain);
       return updated;
     });
