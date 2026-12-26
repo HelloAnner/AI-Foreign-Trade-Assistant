@@ -42,6 +42,11 @@ temp/
 
 # Node / Frontend Artifacts
 **/node_modules/
+.next/
+**/.next/
+next-env.d.ts
+*.tsbuildinfo
+**/*.tsbuildinfo
 **/.pnpm-store/
 **/.yarn/*
 **/.parcel-cache/

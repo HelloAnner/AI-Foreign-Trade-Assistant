@@ -1,0 +1,88 @@
+/* ==========================================================================
+   TradePilot · Warm-Stone Editorial Precision Design Tokens
+   Aligned with Gate-0 Confirmed Architecture (FJM9VELK v4)
+   Optimized for 1440px & 1920px High-Density B2B Command Center Recording
+   ========================================================================== */
+
+:root {
+  /* --- Surfaces & Paper Hierarchy --- */
+  --canvas-bg: #faf9f5;          /* Warm ivory digital paper canvas */
+  --surface-card: #ffffff;       /* Elevated card surface */
+  --surface-stage: #fafaf8;      /* Bright-warm stage inset */
+  --surface-stone: #f2f0e8;      /* Sidebar rail & subtle band */
+  --surface-mat: #e8e6dc;        /* Gallery mat / recessed tray */
+  --surface-hover: #ece9df;      /* Tactile stone hover */
+
+  /* --- Hairline Borders --- */
+  --border-hairline: #e5e2d9;    /* Primary 1px divider */
+  --border-strong: #d8d5cb;      /* Card frame / interactive resting */
+  --border-focus: #b8b3a4;       /* Neutral focus ring */
+
+  /* --- Ink & Typography Hierarchy --- */
+  --ink-primary: #141413;        /* Warm deep charcoal */
+  --ink-secondary: #3a3935;      /* High-readability body ink */
+  --ink-muted: #73726c;          /* Metadata, labels, captions */
+  --ink-subtle: #9a9890;         /* Placeholders, disabled */
+
+  /* --- Restrained Organic Semantic Accents --- */
+  /* 1. Anthropic Clay / Terracotta — Primary Action, S0-A Supplier, Live Pulse */
+  --clay-500: #d97757;
+  --clay-600: #b85233;
+  --clay-700: #963f24;
+  --clay-tint: #f7ede8;
+  --clay-border: #e5c8ba;
+
+  /* 2. Cobalt Precision Blue — S0-B ICP, DMU Intelligence, Distribution Insights */
+  --cobalt-500: #3987e5;
+  --cobalt-600: #2463ae;
+  --cobalt-700: #1b4b85;
+  --cobalt-tint: #e7eef6;
+  --cobalt-border: #bdd6f2;
+
+  /* 3. Warm Sage-Olive — 85+ DMU Verified Gate, Bounce <2.5%, Connected */
+  --sage-500: #5e8a6a;
+  --sage-600: #446b4f;
+  --sage-tint: #edf3ee;
+  --sage-border: #c5d9ca;
+
+  /* 4. Ochre Amber — 55-84 Catch-All Caution Gate, Demo Mask Active */
+  --amber-500: #c98a2b;
+  --amber-600: #9e6817;
+  --amber-tint: #fbf3e4;
+  --amber-border: #e9d3a8;
+
+  /* 5. Crimson Clay — <55 Hard-Block Gate, Knock-out Blacklist, Error */
+  --crimson-500: #c24a3e;
+  --crimson-600: #99342a;
+  --crimson-tint: #fbeceb;
+  --crimson-border: #e8c1bd;
+
+  /* 6. Muted Fig — Radar Signals & Secondary Telemetry */
+  --fig-500: #c46686;
+  --fig-tint: #f8edf1;
+  --fig-border: #e6c6d1;
+
+  /* --- Typography Scale --- */
+  --font-sans: var(--font-jakarta), "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: var(--font-newsreader), "Songti SC", Georgia, serif;
+  --font-mono: var(--font-jetbrains), "Maple Mono NF CN", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* --- Radii (Restrained, Crisp Editorial Geometry) --- */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 14px;
+  --radius-pill: 9999px;
+
+  /* --- Layout Geometry (1440px / 1920px Desktop Tuned) --- */
+  --sidebar-width: 248px;
+  --topbar-height: 54px;
+  --content-max-width: 1560px;
+
+  /* --- Motion --- */
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-fast: 140ms;
+  --duration-base: 220ms;
+  --duration-slow: 420ms;
+}

@@ -1,0 +1,158 @@
+@import "tailwindcss";
+@import "../styles/tokens.css";
+
+@layer base {
+  html,
+  body {
+    background-color: var(--canvas-bg);
+    color: var(--ink-primary);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  * {
+    border-color: var(--border-hairline);
+  }
+}
+
+/* Tabular figures for metrics, scores, HS codes, token counts */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-mono-code {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.font-editorial {
+  font-family: var(--font-display);
+}
+
+/* Subtle editorial paper grain background for hero surfaces */
+.warm-paper-surface {
+  background-color: var(--canvas-bg);
+  background-image: radial-gradient(rgba(20, 20, 19, 0.025) 1px, transparent 0);
+  background-size: 20px 20px;
+}
+
+/* Scanning light beam animation for PDF drag-and-drop extraction */
+@keyframes scanBeam {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(340%);
+    opacity: 0;
+  }
+}
+
+.animate-scan-beam {
+  animation: scanBeam 1.9s var(--ease-out-quint) infinite;
+}
+
+/* Streaming field highlight pulse when AI backfills a Bento card */
+@keyframes clayFlash {
+  0% {
+    border-color: var(--clay-500);
+    background-color: var(--clay-tint);
+  }
+  100% {
+    border-color: var(--border-hairline);
+    background-color: var(--surface-card);
+  }
+}
+
+.animate-clay-flash {
+  animation: clayFlash 1.4s var(--ease-out-quint) forwards;
+}
+
+/* Orchestrated entrance reveal */
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-reveal {
+  animation: fadeSlideUp 0.36s var(--ease-out-quint) both;
+}
+
+/* Live pulsing status indicator */
+@keyframes softPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.88);
+  }
+}
+
+.animate-live-dot {
+  animation: softPulse 2s ease-in-out infinite;
+}
+
+/* Custom warm-stone scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #d8d5cb;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #b8b3a4;
+}
+
+/* Custom range slider for ICP 4-dimension weights */
+input[type="range"].warm-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--surface-mat);
+  outline: none;
+}
+
+input[type="range"].warm-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--cobalt-600);
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 1px var(--cobalt-600);
+  cursor: pointer;
+  transition: transform 140ms ease;
+}
+
+input[type="range"].warm-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
