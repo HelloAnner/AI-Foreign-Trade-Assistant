@@ -1,11 +1,10 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
   Building2,
-  CheckCircle2,
   Compass,
   Crosshair,
   Database,
@@ -25,6 +24,11 @@ import {
   PillBadge,
   ScoreRing,
 } from "@/components/ui/primitives";
+import { AgentTopologyCanvas } from "@/components/agent-canvas/AgentTopologyCanvas";
+import { AgentInspectorModal } from "@/components/agent-canvas/AgentInspectorModal";
+import { createInitialAgentStatuses } from "@/lib/hunter/demo-scenarios";
+import { loadPersistedHunterSession } from "@/lib/hunter/hunter-client";
+import type { AgentId, AgentPacketEvent, AgentRuntimeStatus, AgentStepRecord } from "@/lib/hunter/types";
 
 const FUNNEL_STAGES = [
   { label: "原始候选域名", count: 100, pct: 100, note: "多语种母语搜索", tone: "bg-[var(--surface-mat)]" },
@@ -87,8 +91,56 @@ export default function CommandConsolePage() {
     (r) => r.enabled && r.priority !== "AVOID_GATEKEEPER"
   ).length;
 
+  const [heroAgents, setHeroAgents] = useState<Record<AgentId, AgentRuntimeStatus>>(() => {
+    const base = createInitialAgentStatuses(null);
+    base.A1.state = "completed";
+    base.A1.stepIndex = 4;
+    base.A1.actionSummary = "已扩词去重 · 交付 50 德企域至 A2";
+    base.A2.state = "calling_tool";
+    base.A2.activeDomain = "vortex-valves.de";
+    base.A2.stepIndex = 3;
+    base.A2.currentTool = "http_fetch_md";
+    base.A2.actionSummary = "tool: /impressum · 3/8 (零费直取)";
+    base.A3.state = "thinking";
+    base.A3.activeDomain = "vortex-valves.de";
+    base.A3.stepIndex = 2;
+    base.A3.actionSummary = "Reacher G3 验活 · k.weber 96分绿标";
+    base.A6.state = "streaming_output";
+    base.A6.activeDomain = "nordic-flow.se";
+    base.A6.stepIndex = 2;
+    base.A6.actionSummary = "D0 去 AI 腔草稿就绪 · 85+ 闸门放行";
+    return base;
+  });
+  const [heroSteps, setHeroSteps] = useState<Record<AgentId, AgentStepRecord[]>>({
+    A1: [],
+    A2: [],
+    A3: [],
+    A4: [],
+    A5: [],
+    A6: [],
+  });
+  const [heroPackets, setHeroPackets] = useState<AgentPacketEvent[]>([]);
+  const [inspectedAgent, setInspectedAgent] = useState<AgentId | null>(null);
+
+  useEffect(() => {
+    const saved = loadPersistedHunterSession();
+    if (saved && saved.lastSeq > 0) {
+      setHeroAgents(saved.agents);
+      setHeroSteps(saved.agentSteps);
+      setHeroPackets(saved.packets);
+    }
+  }, []);
+
   return (
     <div className="space-y-5 animate-reveal">
+      {/* Full-Width Hero: Multi-Agent Live Packet Collaboration Canvas (WDWNFAXK Section 5.3) */}
+      <AgentTopologyCanvas
+        variant="hero"
+        agents={heroAgents}
+        packets={heroPackets}
+        onSelectAgent={(aid) => setInspectedAgent(aid)}
+      />
+
       {/* Top Executive KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
         <EditorialCard className="p-4 flex items-center justify-between">
@@ -341,6 +393,14 @@ export default function CommandConsolePage() {
           </EditorialCard>
         </div>
       </div>
+
+      {/* Agent Runtime Inspector Modal */}
+      <AgentInspectorModal
+        agentId={inspectedAgent}
+        status={inspectedAgent ? heroAgents[inspectedAgent] : null}
+        steps={inspectedAgent ? heroSteps[inspectedAgent] : []}
+        onClose={() => setInspectedAgent(null)}
+      />
     </div>
   );
 }
