@@ -1071,7 +1071,13 @@ export class ExpoOrchestrator {
           countryName: params.countryCode || "DE",
           tradeBloc: "OTHER",
           primaryLanguage: "en",
-          slots: [],
+          slots: [
+            {
+              slot: "category_core",
+              language: "en",
+              query: `${category} ${params.companyName}`.trim(),
+            },
+          ],
           generatedAt: now,
         }),
       };

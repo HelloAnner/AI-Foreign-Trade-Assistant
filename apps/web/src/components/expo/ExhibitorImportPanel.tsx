@@ -15,7 +15,10 @@ import {
 } from "lucide-react";
 import type { ExhibitorRow } from "@/lib/expo-crm/types";
 import { SAMPLE_EXHIBITOR_PRESETS } from "@/lib/expo-crm/sample-datasets";
-import { importExhibitorsToWorkspace } from "@/lib/expo-crm/client";
+import {
+  importExhibitorsToWorkspace,
+  scrapeExhibitorsViaBackend,
+} from "@/lib/expo-crm/client";
 import {
   getCountryLabel,
   normalizeDomainFromInput,
@@ -50,39 +53,66 @@ export function ExhibitorImportPanel({
   const [importing, setImporting] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
-  const runDirectoryExtraction = (presetId?: string) => {
-    const preset =
-      SAMPLE_EXHIBITOR_PRESETS.find((p) => p.id === presetId) ??
-      SAMPLE_EXHIBITOR_PRESETS.find((p) => directoryUrl.includes(p.url.slice(8, 22))) ??
-      SAMPLE_EXHIBITOR_PRESETS[0]!;
+  const runDirectoryExtraction = async (presetId?: string) => {
+    const preset = presetId
+      ? SAMPLE_EXHIBITOR_PRESETS.find((p) => p.id === presetId)
+      : undefined;
+    const targetUrl = (preset?.url || directoryUrl).trim();
+    const targetLabel = preset?.label || expoLabel || "Overseas Trade Show Exhibitors";
 
-    setDirectoryUrl(preset.url);
-    setExpoLabel(preset.label);
+    setDirectoryUrl(targetUrl);
+    setExpoLabel(targetLabel);
     setProbing(true);
     setRows([]);
-    setProbePhase("1/3 轻量直取层：TinyFetch 探测首屏 HTML 表格与内嵌 JSON-LD…");
+    setProbePhase("1/3 正在调用后端三阶参展商目录抓取器（JSON-LD / HTML 表格 / TinyAgent）…");
 
-    window.setTimeout(() => {
-      setProbePhase(
-        preset.strategy === "tiny_agent_pagination"
-          ? "2/3 云端代理升阶：检测到 JS 瀑布流分页，调用 TinyAgent (硬限 5 步 / 上限 100 家)…"
-          : "2/3 已命中展商 JSON 分页接口，正在提取公司/展位/主营与补全缺失官网…"
+    const liveRes = await scrapeExhibitorsViaBackend({
+      url: targetUrl,
+      expoName: targetLabel,
+      maxExhibitors: 50,
+    });
+
+    if (liveRes.ok && liveRes.rows.length > 0) {
+      setRows(liveRes.rows);
+      setProbing(false);
+      setProbePhase("");
+      onToast(
+        `后端实网抽取「${targetLabel}」成功（${liveRes.strategy}）：共 ${liveRes.rows.length} 家参展商，已写入客户库`
       );
-    }, 480);
+      return;
+    }
 
-    window.setTimeout(() => {
-      setProbePhase("3/3 撞库本地 data/companies/ 识别老客并标记同行工厂预警…");
-    }, 960);
-
-    window.setTimeout(() => {
+    if (preset) {
       setRows(preset.rows.map((r) => ({ ...r })));
       setProbing(false);
       setProbePhase("");
-      onToast(`已从「${preset.label}」抽取 ${preset.rows.length} 家参展商，其中 ${preset.rows.filter((r) => r.matchedExisting).length} 家命中老客库`);
-    }, 1380);
+      onToast(
+        `实时抓取受限（${!liveRes.ok ? liveRes.error : "0 条"}），已回退加载「${preset.label}」演示展商目录 ${preset.rows.length} 家`
+      );
+      return;
+    }
+
+    setProbing(false);
+    setProbePhase("");
+    onToast(`展商目录抓取失败：${!liveRes.ok ? liveRes.error : "未提取到有效参展商"}`);
   };
 
   const handleUploadExhibitorCsv = async (file: File) => {
+    setProbing(true);
+    setProbePhase(`正在上传 ${file.name} 至后端参展商 Excel/CSV 抽取管线…`);
+    const liveRes = await scrapeExhibitorsViaBackend({
+      file,
+      expoName: `组委会导入表 · ${file.name}`,
+      maxExhibitors: 100,
+    });
+    setProbing(false);
+    setProbePhase("");
+    if (liveRes.ok && liveRes.rows.length > 0) {
+      setExpoLabel(`组委会导入表 · ${file.name}`);
+      setRows(liveRes.rows);
+      onToast(`后端已解析并入库展商名单 ${liveRes.rows.length} 家`);
+      return;
+    }
     const text = await file.text();
     const parsed = parseCsvText(text, file.name);
     if (parsed.rows.length === 0) {

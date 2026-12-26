@@ -426,11 +426,20 @@ function extractFromHtmlCards(html: string, sourceUrl: string, dirRoot: string |
       chunk.match(/<(?:strong|span|a)[^>]*class=["'][^"']*(?:name|title|company)[^"']*["'][^>]*>([\s\S]*?)<\/(?:strong|span|a)>/i);
     const companyName = headingMatch?.[1] ? decodeHtmlText(headingMatch[1]) : "";
     if (companyName.length < 2 || companyName.length > 140) continue;
+    if (
+      /^(?:exhibitor(?:s)?\s+(?:catalog(?:ue)?|list|directory)|katalog\s+wystawc|filter|search|sponsors?)(?:\s+\d{4})?$/i.test(
+        companyName,
+      )
+    ) {
+      continue;
+    }
 
     const plainText = decodeHtmlText(chunk);
-    const boothMatch = plainText.match(
-      /(?:Hall|Halle|Pavilion|Booth|Stand|展位)\s*[:#-]?\s*[A-Z0-9][A-Z0-9./\s-]{0,18}/i,
-    );
+    const shortParaBooth = chunk.match(/<p[^>]*>\s*([A-Z]\d[\w.\s-]{1,10}|[A-Z]\s+[a-z0-9]{2,6})\s*<\/p>/i);
+    const boothMatch =
+      plainText.match(
+        /(?:Hall|Halle|Pavilion|Booth|Stand|展位)\s*[:#-]?\s*[A-Z0-9][A-Z0-9./\s-]{0,18}/i,
+      ) || shortParaBooth;
     const countryMatch = chunk.match(
       /<[^>]*class=["'][^"']*(?:country|nation|land|location)[^"']*["'][^>]*>([\s\S]*?)<\/[^>]+>/i,
     );
@@ -446,7 +455,7 @@ function extractFromHtmlCards(html: string, sourceUrl: string, dirRoot: string |
 
     out.push({
       companyName,
-      boothNo: boothMatch?.[0]?.trim(),
+      boothNo: boothMatch ? decodeHtmlText(boothMatch[1] ?? boothMatch[0]).trim() : undefined,
       country: countryMatch?.[1] ? decodeHtmlText(countryMatch[1]) : undefined,
       category: categoryMatch?.[1] ? decodeHtmlText(categoryMatch[1]) : undefined,
       websiteUrl: pickExternalWebsite(hrefs, dirRoot),

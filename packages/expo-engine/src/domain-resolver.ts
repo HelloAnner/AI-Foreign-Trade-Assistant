@@ -248,11 +248,23 @@ export class ExpoDomainResolver {
       }
     }
 
-    // Default zero-key DuckDuckGo HTML Lite fallback
+    // 1. Zero-key Wikidata P856 Official Website lookup (fast, authoritative, zero CAPTCHA)
+    const wikiHits = await this.lookupWikidataOfficialWebsite(companyName, signal);
+    if (wikiHits.length > 0) {
+      return wikiHits;
+    }
+
+    // 2. Deterministic corporate brand-slug DNS probe (handles European/global trade show exhibitors reliably)
+    const slugHits = await this.probeBrandSlugDomains(companyName, countryCode);
+    if (slugHits.length > 0) {
+      return slugHits;
+    }
+
+    // 3. Zero-key DuckDuckGo HTML Lite fallback
     const ccHint = countryCode && countryCode !== "UN" ? ` ${countryCode}` : "";
     const query = `"${companyName}"${ccHint} official website`;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
+    const timer = setTimeout(() => controller.abort(), 5000);
     const onAbort = () => controller.abort();
     signal?.addEventListener("abort", onAbort, { once: true });
     try {
@@ -275,6 +287,117 @@ export class ExpoDomainResolver {
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
     }
+  }
+
+  private async lookupWikidataOfficialWebsite(
+    companyName: string,
+    signal?: AbortSignal,
+  ): Promise<Array<{ title: string; url: string; snippet?: string }>> {
+    const cleaned = companyName
+      .replace(/\b(sp\.\s*z\s*o\.o\.?|gmbh|co\.?\s*kg|s\.a\.?|s\.r\.l\.?|ltd\.?|inc\.?|llc|corp\.?|ag|bv|nv|sas|sarl|a\.s\.?|oy|ab|pte)\b/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (cleaned.length < 3) return [];
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    const onAbort = () => controller.abort();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      const searchUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(cleaned)}&language=en&format=json&limit=3`;
+      const sRes = await this.fetchImpl(searchUrl, {
+        headers: { "user-agent": "TradePilot-ExpoResolver/1.0" },
+        signal: controller.signal,
+      });
+      if (!sRes.ok) return [];
+      const sJson = (await sRes.json()) as { search?: Array<{ id: string; label?: string; description?: string }> };
+      const ids = (sJson.search ?? []).map((x) => x.id).filter(Boolean);
+      if (ids.length === 0) return [];
+
+      const entUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${ids.join("|")}&props=claims|labels&languages=en&format=json`;
+      const eRes = await this.fetchImpl(entUrl, {
+        headers: { "user-agent": "TradePilot-ExpoResolver/1.0" },
+        signal: controller.signal,
+      });
+      if (!eRes.ok) return [];
+      const eJson = (await eRes.json()) as {
+        entities?: Record<
+          string,
+          {
+            labels?: { en?: { value?: string } };
+            claims?: { P856?: Array<{ mainsnak?: { datavalue?: { value?: string } } }> };
+          }
+        >;
+      };
+      const out: Array<{ title: string; url: string }> = [];
+      for (const id of ids) {
+        const ent = eJson.entities?.[id];
+        const p856 = ent?.claims?.P856?.[0]?.mainsnak?.datavalue?.value;
+        if (typeof p856 === "string" && /^https?:\/\//i.test(p856)) {
+          out.push({ title: ent?.labels?.en?.value || cleaned, url: p856 });
+        }
+      }
+      return out;
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    }
+  }
+
+  private async probeBrandSlugDomains(
+    companyName: string,
+    countryCode?: string,
+  ): Promise<Array<{ title: string; url: string }>> {
+    const cleaned = companyName
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/\b(sp\.\s*z\s*o\.o\.?|sp\s+z\s+o\s+o|gmbh|co\.?\s*kg|s\.a\.?|s\.r\.l\.?|ltd\.?|inc\.?|llc|corp\.?|ag|bv|nv|sas|sarl|a\.s\.?|polska|poland|deutschland|germany)\b/gi, " ")
+      .replace(/[^a-zA-Z0-9\s-]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+    const tokens = cleaned.split(/\s+/).filter((t) => t.length >= 2);
+    if (tokens.length === 0) return [];
+
+    const slugs = new Set<string>();
+    const first = tokens[0]!;
+    if (first.length >= 4) slugs.add(first);
+    if (tokens.length >= 2) {
+      slugs.add(`${tokens[0]}-${tokens[1]}`);
+      slugs.add(`${tokens[0]}${tokens[1]}`);
+    }
+
+    const tlds = [".com", ".eu", ".de", ".pl", ".com.pl"];
+    if (countryCode && countryCode.length === 2 && countryCode !== "UN") {
+      const cc = countryCode.toLowerCase();
+      if (cc === "gb") tlds.unshift(".co.uk");
+      else if (cc !== "us") tlds.unshift(`.${cc}`);
+    }
+
+    const candidates: string[] = [];
+    for (const slug of slugs) {
+      if (slug.length < 4 || slug.length > 30) continue;
+      for (const tld of tlds) {
+        candidates.push(`${slug}${tld}`);
+      }
+    }
+
+    const results = await Promise.all(
+      candidates.slice(0, 10).map(async (dom) => {
+        try {
+          await Promise.race([
+            dns.lookup(dom, { all: false }),
+            new Promise<never>((_, rej) => setTimeout(() => rej(new Error("timeout")), 1500)),
+          ]);
+          return { title: companyName, url: `https://${dom}` };
+        } catch {
+          return null;
+        }
+      }),
+    );
+
+    return results.filter((x): x is { title: string; url: string } => x !== null).slice(0, 3);
   }
 }
 

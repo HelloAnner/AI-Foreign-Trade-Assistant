@@ -40,9 +40,16 @@ import {
 } from "@/lib/expo-crm/sample-datasets";
 import {
   batchPushCustomers,
+  fetchBackendVisionStatus,
+  fetchExpoBatchSnapshot,
+  fetchLatestBackendExpoBatch,
   loadPersistedExpoCards,
+  mapBackendExpoCard,
   mergeExpoCardToWorkspace,
+  quickFixBackendExpoCard,
   savePersistedExpoCards,
+  uploadExpoCardBatchBackend,
+  type BackendVisionStatus,
 } from "@/lib/expo-crm/client";
 import {
   ActionButton,
@@ -118,19 +125,36 @@ export function ExpoCardWallPanel({
   const [dragActive, setDragActive] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [duplicateSkippedCount, setDuplicateSkippedCount] = useState(0);
+  const [backendBatchId, setBackendBatchId] = useState<string | null>(null);
+  const [backendVision, setBackendVision] = useState<BackendVisionStatus | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const timersRef = useRef<number[]>([]);
   const speedRef = useRef<1 | 2>(speed);
   speedRef.current = speed;
 
-  // Hydrate persisted batch on mount
+  // Hydrate live backend vision status & latest real batch on mount
   useEffect(() => {
-    const saved = loadPersistedExpoCards();
-    if (saved && saved.length > 0) {
-      setCards(saved);
-    }
+    let cancelled = false;
+    void (async () => {
+      const [visionRes, latestBatch] = await Promise.all([
+        fetchBackendVisionStatus(),
+        fetchLatestBackendExpoBatch(),
+      ]);
+      if (cancelled) return;
+      if (visionRes) setBackendVision(visionRes);
+      if (latestBatch && latestBatch.cards.length > 0) {
+        setBackendBatchId(latestBatch.batchId);
+        setCards(latestBatch.cards);
+        return;
+      }
+      const saved = loadPersistedExpoCards();
+      if (saved && saved.length > 0) {
+        setCards(saved);
+      }
+    })();
     return () => {
+      cancelled = true;
       timersRef.current.forEach((t) => window.clearTimeout(t));
     };
   }, []);
@@ -151,6 +175,16 @@ export function ExpoCardWallPanel({
 
   // Page 10 Multimodal Vision Slot Guardrail (VDGS9D6Q v2 Gate-2 mandate)
   const visionSlot = useMemo(() => {
+    if (backendVision) {
+      const first = backendVision.visionSlots[0];
+      return {
+        hasVision: backendVision.ready && Boolean(first),
+        slotName: first
+          ? `${first.provider} / ${first.model} (后端多模态直连)`
+          : backendVision.warning ?? "未配置多模态槽位",
+        slotId: first?.slotId ?? "text-only-slot",
+      };
+    }
     const llmProviders = providers.providers.filter((p) => p.category === "llm" && p.enabled);
     const visual = llmProviders.find((p) => isVisionCapableModel(p.modelOrPort));
     return {
@@ -160,7 +194,7 @@ export function ExpoCardWallPanel({
         : llmProviders[0]?.modelOrPort ?? "未配置多模态槽位",
       slotId: visual?.id ?? "text-only-slot",
     };
-  }, [providers]);
+  }, [backendVision, providers]);
 
   const clearPipelineTimers = () => {
     timersRef.current.forEach((t) => window.clearTimeout(t));
@@ -260,45 +294,45 @@ export function ExpoCardWallPanel({
         return;
       }
 
-      const existingHashes = new Set(cards.map((c) => c.imageSha256));
-      let skipped = 0;
-      const sampleTemplates = create30SampleExpoCards(visionSlot.slotId);
-      const created: ExpoCardRecord[] = [];
+      clearPipelineTimers();
+      setRunning(true);
+      setElapsedSec(0);
+      setEditingCardId(null);
+      setFilter("all");
+      onToast(`正在上传 ${files.length} 张真实名片至后端 A4 多模态直识管线（并发 6 路）…`);
 
-      for (let i = 0; i < files.length; i += 1) {
-        const file = files[i]!;
-        const fingerprint = `file_${file.name}_${file.size}_${file.lastModified}`;
-        if (existingHashes.has(fingerprint)) {
-          skipped += 1;
-          continue;
-        }
-        existingHashes.add(fingerprint);
+      const uploadRes = await uploadExpoCardBatchBackend(files, expoName);
+      if (uploadRes.ok) {
+        const bId = uploadRes.batch.id;
+        setBackendBatchId(bId);
+        setCards(uploadRes.batch.cards.map((c) => mapBackendExpoCard(bId, c)));
 
-        const template = sampleTemplates[i % sampleTemplates.length]!;
-        const previewUrl =
-          typeof URL !== "undefined" ? URL.createObjectURL(file) : template.thumbnailUrl;
-
-        created.push({
-          ...template,
-          cardId: `upload_${Date.now().toString(36)}_${i}`,
-          fileName: file.name,
-          thumbnailUrl: previewUrl,
-          imageSha256: fingerprint,
-          stage: "queued",
-          quickFixedByHuman: false,
-        });
+        const poll = async () => {
+          const snap = await fetchExpoBatchSnapshot(bId);
+          if (!snap) return;
+          setCards(snap.cards.map((c) => mapBackendExpoCard(bId, c)));
+          if (snap.status === "completed" || snap.status === "failed") {
+            setRunning(false);
+            const fixCount = snap.cards.filter((c) => c.needsQuickFix).length;
+            const upgradeCount = snap.cards.filter((c) => c.upgradedGrade).length;
+            onToast(
+              `后端多模态识别完成（${snap.cards.length} 张）：命中 ${upgradeCount} 家老客 B→A 跃升，${fixCount} 张待黄框快修`
+            );
+            return;
+          }
+          const handle = window.setTimeout(() => void poll(), 1200);
+          timersRef.current.push(handle);
+        };
+        const handle = window.setTimeout(() => void poll(), 800);
+        timersRef.current.push(handle);
+        return;
       }
 
-      if (skipped > 0) {
-        setDuplicateSkippedCount((n) => n + skipped);
-        onToast(`SHA-256 哈希去重已跳过 ${skipped} 张重复照片`);
-      }
-      if (created.length === 0) return;
-
-      const mergedList = [...created, ...cards];
-      startBatchPipeline(mergedList, `上传 ${created.length} 张实拍名片`);
+      // Fallback when backend vision slot is unavailable
+      setRunning(false);
+      onToast(`后端多模态直识未就绪：${uploadRes.error}`);
     },
-    [cards, onToast, startBatchPipeline, visionSlot.slotId]
+    [expoName, onToast]
   );
 
   // Open 3-second inline quick-fix editor
@@ -360,10 +394,24 @@ export function ExpoCardWallPanel({
       setCards((prev) => prev.map((c) => (c.cardId === card.cardId ? nextCard : c)));
       setEditingCardId(null);
 
+      let syncedBackend = false;
+      if (backendBatchId) {
+        syncedBackend = await quickFixBackendExpoCard(backendBatchId, card.cardId, {
+          fullName: nextCard.fields.fullName,
+          title: nextCard.fields.title,
+          company: nextCard.fields.company,
+          email: nextCard.fields.email || undefined,
+          phone: nextCard.fields.phoneOrWhatsapp || undefined,
+          whatsapp: nextCard.fields.whatsappE164 || undefined,
+          website: nextCard.fields.website || undefined,
+          countryCode: nextCard.fields.countryCode || undefined,
+          boothNotes: nextCard.boothNotes || undefined,
+        });
+      }
       const syncRes = await mergeExpoCardToWorkspace(nextCard, expoName);
       onToast(
         `已就地校准 ${nextCard.fields.company} 并增量合并至客户库${
-          syncRes.syncedBackend ? "（已落盘 data/companies/）" : ""
+          syncedBackend || syncRes.syncedBackend ? "（已落盘 data/companies/）" : ""
         }`
       );
 

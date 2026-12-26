@@ -197,14 +197,25 @@ export async function resolveVisionLlmChain(
       });
     }
     if (process.env.GEMINI_API_KEY) {
+      const primaryGemini = process.env.GEMINI_VISION_MODEL || "gemini-3.1-flash-lite";
       visionSlots.push({
         slotId: "env-gemini-vision",
         provider: "google",
-        model: process.env.GEMINI_VISION_MODEL || "gemini-2.0-flash",
+        model: primaryGemini,
         baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
         apiKey: process.env.GEMINI_API_KEY.trim(),
         apiStyle: "openai-completions",
       });
+      if (primaryGemini !== "gemini-3-flash-preview") {
+        visionSlots.push({
+          slotId: "env-gemini-vision-backup",
+          provider: "google",
+          model: "gemini-3-flash-preview",
+          baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+          apiKey: process.env.GEMINI_API_KEY.trim(),
+          apiStyle: "openai-completions",
+        });
+      }
     }
     if (process.env.OPENROUTER_API_KEY) {
       const orModel = process.env.OPENROUTER_VISION_MODEL || "openai/gpt-4o";
@@ -252,6 +263,7 @@ const RawLlmCardOutputSchema = z.object({
 
 function buildPiModelForVisionSlot(slot: ResolvedVisionSlot): Model<any> {
   const api = slot.apiStyle === "anthropic" ? "anthropic-messages" : "openai-completions";
+  const isStrictOpenAi = slot.provider === "openai" && slot.baseUrl.includes("api.openai.com");
   return {
     id: slot.model,
     name: `${slot.provider}/${slot.model}`,
@@ -260,9 +272,20 @@ function buildPiModelForVisionSlot(slot: ResolvedVisionSlot): Model<any> {
     baseUrl: slot.baseUrl,
     reasoning: false,
     input: ["text", "image"],
-    cost: { input: 2.5, output: 10.0, cacheRead: 0.5, cacheWrite: 2.5 },
+    cost: { input: 0.25, output: 1.0, cacheRead: 0.05, cacheWrite: 0.25 },
     contextWindow: 128_000,
-    maxTokens: 2048,
+    maxTokens: 4096,
+    ...(api === "openai-completions" && !isStrictOpenAi
+      ? {
+          compat: {
+            supportsStore: false,
+            supportsDeveloperRole: false,
+            supportsReasoningEffort: false,
+            supportsUsageInStreaming: false,
+            maxTokensField: "max_tokens" as const,
+          },
+        }
+      : {}),
   };
 }
 

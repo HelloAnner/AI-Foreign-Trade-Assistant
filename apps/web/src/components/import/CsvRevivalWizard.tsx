@@ -40,6 +40,7 @@ import {
   commitRevivedCsvToWorkspace,
   fetchCacheTelemetry,
   fetchCustomerAssets,
+  runCsvImportViaBackend,
   runCsvRevivalCleaning,
 } from "@/lib/expo-crm/client";
 import {
@@ -78,7 +79,9 @@ type ResultFilter = "all" | CsvRevivalDisposition;
 export function CsvRevivalWizard() {
   const [step, setStep] = useState<WizardStep>(1);
   const [rawBuffer, setRawBuffer] = useState<ArrayBuffer | null>(null);
+  const [rawFile, setRawFile] = useState<File | null>(null);
   const [rawFileName, setRawFileName] = useState("");
+  const [backendBatchId, setBackendBatchId] = useState<string | null>(null);
   const [encoding, setEncoding] = useState<"utf-8" | "gb18030">("utf-8");
   const [table, setTable] = useState<CsvParsedTable | null>(null);
   const [mappings, setMappings] = useState<CsvColumnMappingItem[]>([]);
@@ -136,8 +139,10 @@ export function CsvRevivalWizard() {
 
   const handleFileUpload = async (file: File) => {
     const buf = await file.arrayBuffer();
+    setRawFile(file);
     setRawBuffer(buf);
     setRawFileName(file.name);
+    setBackendBatchId(null);
     // Heuristic: try UTF-8 strict first; if replacement characters appear, switch to GB18030
     const utf8Text = new TextDecoder("utf-8").decode(buf);
     const hasGarbled = utf8Text.includes("\uFFFD");
@@ -179,24 +184,51 @@ export function CsvRevivalWizard() {
     if (!table) return;
     setStep(3);
     setCleaning(true);
-    setCleanProgress(15);
+    setCleanProgress(25);
+
+    const colMap: Record<string, string> = {};
+    for (const m of mappings) {
+      if (m.targetField !== "ignore") {
+        colMap[m.sourceHeader] = m.targetField;
+      }
+    }
+
+    const csvText = rawFile
+      ? undefined
+      : [table.headers.join(","), ...table.rows.map((r) => r.map((v) => `"${v.replace(/"/g, '""')}"`).join(","))].join("\n");
+
+    const backendRes = await runCsvImportViaBackend({
+      file: rawFile ?? undefined,
+      text: csvText,
+      fileName: rawFileName || table.fileName || "dead-list.csv",
+      columnMapping: colMap,
+    });
+
+    if (backendRes.ok && backendRes.records.length > 0) {
+      setBackendBatchId(backendRes.batchId);
+      setCleanProgress(100);
+      setResults(backendRes.records);
+      setCleaning(false);
+      setStep(4);
+      setCommitted(true);
+      showToast(
+        `后端清洗复活完成（批次 ${backendRes.batchId}）：复活 ${backendRes.summary.revivedCount} 家真买家，缓存零成本跳过 ${backendRes.summary.cacheSkippedCount} 家`
+      );
+      return;
+    }
 
     const { customers } = await fetchCustomerAssets();
     const cleaned = runCsvRevivalCleaning(table, mappings, customers);
 
-    window.setTimeout(() => setCleanProgress(48), 320);
-    window.setTimeout(() => setCleanProgress(82), 680);
-    window.setTimeout(() => {
-      setCleanProgress(100);
-      setResults(cleaned);
-      setCleaning(false);
-      setStep(4);
-      const revived = cleaned.filter(
-        (r) => r.disposition === "revived_buyer" || r.disposition === "merged_upgrade"
-      ).length;
-      const skipped = cleaned.filter((r) => r.disposition === "cache_skipped").length;
-      showToast(`清洗复活完成：复活 ${revived} 家真买家，缓存零成本跳过 ${skipped} 家死站/同行`);
-    }, 1050);
+    setCleanProgress(100);
+    setResults(cleaned);
+    setCleaning(false);
+    setStep(4);
+    const revived = cleaned.filter(
+      (r) => r.disposition === "revived_buyer" || r.disposition === "merged_upgrade"
+    ).length;
+    const skipped = cleaned.filter((r) => r.disposition === "cache_skipped").length;
+    showToast(`清洗复活完成：复活 ${revived} 家真买家，缓存零成本跳过 ${skipped} 家死站/同行`);
   };
 
   const summary = useMemo(() => {
@@ -249,6 +281,11 @@ export function CsvRevivalWizard() {
   };
 
   const handleExportCleanCsv = () => {
+    if (backendBatchId) {
+      window.open(`/api/imports/${encodeURIComponent(backendBatchId)}/export`, "_blank");
+      showToast(`已触发后端 3-Sheet 干净 Excel (.xlsx) 导出（批次 ${backendBatchId}）`);
+      return;
+    }
     const headers = [
       "公司名称",
       "主域",

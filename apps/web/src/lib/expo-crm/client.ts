@@ -8,6 +8,7 @@ import type {
   ExhibitorRow,
   ExpoCardRecord,
   ExtendedSourceOrigin,
+  FieldConfidence,
 } from "./types";
 import {
   computeMergedGrade,
@@ -16,6 +17,7 @@ import {
   isFreeEmailDomain,
   isValidEmailSyntax,
   normalizeDomainFromInput,
+  normalizeE164Phone,
 } from "./merge-engine";
 import { createSeedCustomerAssets } from "./sample-datasets";
 
@@ -229,43 +231,46 @@ export async function fetchCustomerAssets(): Promise<{
   backendLive: boolean;
 }> {
   const localList = getLocalCustomerStore();
-  const res = await safeJsonFetch<{ ok: boolean; accounts?: AccountIndexEntry[] }>("/api/companies");
+  const res = await safeJsonFetch<{ ok: boolean; accounts?: AccountIndexEntry[] }>(
+    "/api/companies?pageSize=200"
+  );
 
   if (!res.ok || !res.data?.ok || !Array.isArray(res.data.accounts)) {
     return { customers: localList, backendLive: false };
   }
 
-  const byDomain = new Map<string, CustomerAssetRecord>();
-  for (const item of localList) {
-    byDomain.set(item.rootDomain, item);
+  // When backend has real accounts in data/companies/, render real accounts directly
+  // without polluting with hardcoded seed demo rows.
+  if (res.data.accounts.length === 0) {
+    return { customers: localList, backendLive: true };
   }
 
-  for (const entry of res.data.accounts) {
-    const existing = byDomain.get(entry.rootDomain);
-    if (existing) {
+  const localByDomain = new Map(localList.map((item) => [item.rootDomain, item]));
+  const merged = res.data.accounts
+    .map((entry) => {
+      const base = indexEntryToCustomerRecord(entry);
+      const local = localByDomain.get(entry.rootDomain);
+      if (!local) return base;
       const mergedSources = Array.from(
-        new Set<ExtendedSourceOrigin>([...existing.sources, ...entry.sources])
+        new Set<ExtendedSourceOrigin>([...entry.sources, ...local.sources])
       );
       const mergedUpgraded =
-        existing.mergedUpgraded ||
+        base.mergedUpgraded ||
+        local.mergedUpgraded ||
         (mergedSources.length >= 2 && entry.grade === "A");
-      byDomain.set(entry.rootDomain, {
-        ...existing,
-        companyName: entry.companyName || existing.companyName,
-        grade: entry.grade,
-        score: { ...existing.score, total: Math.max(existing.score.total, entry.totalScore) },
-        sources: mergedSources,
+      return {
+        ...base,
+        previousGrade: local.previousGrade ?? base.previousGrade,
         mergedUpgraded,
-        updatedAt: entry.updatedAt || existing.updatedAt,
-      });
-    } else {
-      byDomain.set(entry.rootDomain, indexEntryToCustomerRecord(entry));
-    }
-  }
+        upgradeNote: local.upgradeNote ?? base.upgradeNote,
+        boothNotes: local.boothNotes,
+        expoName: local.expoName,
+        sources: mergedSources,
+        tags: Array.from(new Set([...base.tags, ...local.tags])),
+      };
+    })
+    .sort((a, b) => b.score.total - a.score.total || b.updatedAt.localeCompare(a.updatedAt));
 
-  const merged = Array.from(byDomain.values()).sort(
-    (a, b) => b.score.total - a.score.total || b.updatedAt.localeCompare(a.updatedAt)
-  );
   saveLocalCustomerStore(merged);
   return { customers: merged, backendLive: true };
 }
@@ -279,6 +284,11 @@ export async function fetchCustomer360Detail(
 ): Promise<{ record: CustomerAssetRecord | null; backendSynced: boolean }> {
   const res = await safeJsonFetch<{
     ok: boolean;
+    archive?: {
+      expoNotes?: Array<{ expoName?: string; boothNotes?: string; boothNo?: string }>;
+      volumeSignal?: { shipmentCount?: number; totalTeu?: number; totalWeightKg?: number; summary?: string };
+      customProposalPdfs?: string[];
+    };
     workspace?: {
       profile: {
         rootDomain: string;
@@ -436,9 +446,11 @@ export async function fetchCustomer360Detail(
     estimatedAnnualVolumeUsd: p.estimatedAnnualVolumeUsd ?? base?.estimatedAnnualVolumeUsd,
     registryBadge,
     tags: Array.from(new Set([...(base?.tags ?? []), ...(p.tags ?? [])])),
-    boothNotes: base?.boothNotes,
-    expoName: base?.expoName,
-    customProposalPdf: base?.customProposalPdf,
+    boothNotes:
+      res.data.archive?.expoNotes?.map((n) => n.boothNotes).filter(Boolean).join(" | ") ||
+      base?.boothNotes,
+    expoName: res.data.archive?.expoNotes?.[0]?.expoName || base?.expoName,
+    customProposalPdf: res.data.archive?.customProposalPdfs?.[0] || base?.customProposalPdf,
     dmuContacts: backendContacts.length ? backendContacts : (base?.dmuContacts ?? []),
     evidence: backendEvidence.length ? backendEvidence : (base?.evidence ?? []),
     radarSnapshots: base?.radarSnapshots ?? [],
@@ -1274,30 +1286,41 @@ export async function batchPushCustomers(
   const existingQueue = readLocalJson<string[]>(storageKey, []);
   writeLocalJson(storageKey, Array.from(new Set([...existingQueue, ...domains])));
 
-  await Promise.all(
-    domains.map(async (domain) => {
-      const item = updated.find((c) => c.rootDomain === domain);
-      if (!item) return;
-      const res = await safeJsonFetch("/api/companies", {
-        method: "POST",
-        body: JSON.stringify({
-          rootDomain: item.rootDomain,
-          companyName: item.companyName,
-          websiteUrl: item.websiteUrl,
-          grade: item.grade,
-          status: destination === "outreach" ? "active_outreach" : item.status,
-          sources: item.sources.map(mapSourceToBackendEnum),
-          tags: Array.from(
-            new Set([
-              ...item.tags,
-              destination === "outreach" ? "已入触达队列" : "已入监控雷达",
-            ])
-          ),
-        }),
-      });
-      if (res.ok) anySynced = true;
-    })
-  );
+  const batchRes = await safeJsonFetch("/api/companies/batch", {
+    method: "POST",
+    body: JSON.stringify({
+      domains,
+      action: destination === "outreach" ? "push_outreach" : "add_radar",
+    }),
+  });
+  if (batchRes.ok) anySynced = true;
+
+  if (!anySynced) {
+    await Promise.all(
+      domains.map(async (domain) => {
+        const item = updated.find((c) => c.rootDomain === domain);
+        if (!item) return;
+        const res = await safeJsonFetch("/api/companies", {
+          method: "POST",
+          body: JSON.stringify({
+            rootDomain: item.rootDomain,
+            companyName: item.companyName,
+            websiteUrl: item.websiteUrl,
+            grade: item.grade,
+            status: destination === "outreach" ? "active_outreach" : item.status,
+            sources: item.sources.map(mapSourceToBackendEnum),
+            tags: Array.from(
+              new Set([
+                ...item.tags,
+                destination === "outreach" ? "已入触达队列" : "已入监控雷达",
+              ])
+            ),
+          }),
+        });
+        if (res.ok) anySynced = true;
+      })
+    );
+  }
 
   return { count: domains.length, syncedBackend: anySynced };
 }
@@ -1324,12 +1347,9 @@ export async function updateCustomerGradeOrNote(
   list[idx] = next;
   saveLocalCustomerStore(list);
 
-  await safeJsonFetch("/api/companies", {
-    method: "POST",
+  await safeJsonFetch(`/api/companies/${encodeURIComponent(domain)}`, {
+    method: "PATCH",
     body: JSON.stringify({
-      rootDomain: next.rootDomain,
-      companyName: next.companyName,
-      websiteUrl: next.websiteUrl,
       grade: next.grade,
       status: next.status,
       icebreakerReason: next.boothNotes || next.icebreakerReason,
@@ -1337,15 +1357,24 @@ export async function updateCustomerGradeOrNote(
     }),
   });
 
-  let feedbackPersisted = false;
-  if (patch.feedbackReason || patch.markFalsePositive) {
-    const fbRes = await safeJsonFetch("/api/s0/icp/feedback", {
+  if (patch.boothNotes !== undefined && patch.boothNotes.trim()) {
+    await safeJsonFetch(`/api/companies/${encodeURIComponent(domain)}/notes`, {
       method: "POST",
       body: JSON.stringify({
-        rootDomain: domain,
-        companyName: next.companyName,
+        note: patch.boothNotes.trim(),
+        channel: "crm_manual",
+      }),
+    });
+  }
+
+  let feedbackPersisted = false;
+  if (patch.feedbackReason || patch.markFalsePositive || patch.grade) {
+    const fbRes = await safeJsonFetch(`/api/companies/${encodeURIComponent(domain)}/feedback`, {
+      method: "POST",
+      body: JSON.stringify({
         feedbackType: patch.markFalsePositive ? "false_positive" : "grade_override",
-        note:
+        newGrade: next.grade,
+        userReason:
           patch.feedbackReason ||
           `人工将 ${next.companyName} (${domain}) 调整为 ${next.grade} 级`,
       }),
@@ -1354,4 +1383,415 @@ export async function updateCustomerGradeOrNote(
   }
 
   return { updated: next, feedbackPersisted };
+}
+
+/* ==========================================================================
+   Live Backend Bridge for D3.1 (@fta/expo-engine) & D3.2 (@fta/csv-crm)
+   ========================================================================== */
+
+export interface BackendVisionStatus {
+  ready: boolean;
+  standaloneOcrDisabled: boolean;
+  visionSlots: Array<{ slotId: string; provider: string; model: string }>;
+  rejectedSlots: Array<{ slotId: string; model: string; reason: string }>;
+  warning: string | null;
+}
+
+export async function fetchBackendVisionStatus(): Promise<BackendVisionStatus | null> {
+  const res = await safeJsonFetch<{ ok: boolean } & BackendVisionStatus>("/api/expo/vision-status");
+  if (!res.ok || !res.data?.ok) return null;
+  return {
+    ready: res.data.ready,
+    standaloneOcrDisabled: res.data.standaloneOcrDisabled,
+    visionSlots: res.data.visionSlots ?? [],
+    rejectedSlots: res.data.rejectedSlots ?? [],
+    warning: res.data.warning ?? null,
+  };
+}
+
+interface BackendExpoCard {
+  id: string;
+  rawImagePath?: string;
+  imageSha256?: string;
+  visionSlotId?: string;
+  status: string;
+  extractedName?: string;
+  extractedTitle?: string;
+  extractedCompany?: string;
+  extractedEmail?: string;
+  extractedPhone?: string;
+  whatsappE164?: string;
+  extractedWebsite?: string;
+  countryCode?: string;
+  language?: string;
+  confidence?: Partial<FieldConfidence>;
+  warnings?: string[];
+  needsQuickFix?: boolean;
+  domainResolution?: "card_url" | "email_domain" | "search_fallback" | "unresolved";
+  matchedRootDomain?: string;
+  boothNotes?: string;
+  boothNo?: string;
+  grade?: AccountGrade;
+  previousGrade?: AccountGrade;
+  totalScore?: number;
+  mergedExistingAccount?: boolean;
+  upgradedGrade?: boolean;
+  whatsappScript?: string;
+  elapsedMs?: number;
+  error?: string;
+}
+
+export interface BackendExpoBatch {
+  id: string;
+  expoName: string;
+  expoDate?: string;
+  sourceType?: string;
+  status: string;
+  totalCards: number;
+  processedCards: number;
+  cards: BackendExpoCard[];
+}
+
+export function mapBackendExpoCard(batchId: string, c: BackendExpoCard): ExpoCardRecord {
+  const stageMap: Record<string, ExpoCardRecord["stage"]> = {
+    pending: "queued",
+    ocr_done: "domain_resolving",
+    enriched: "ready",
+    pdf_ready: "ready",
+    duplicate_skipped: "duplicate_skipped",
+    failed: "failed",
+  };
+  const conf: FieldConfidence = {
+    fullName: c.confidence?.fullName ?? (c.extractedName ? 92 : 0),
+    title: c.confidence?.title ?? (c.extractedTitle ? 88 : 0),
+    company: c.confidence?.company ?? (c.extractedCompany ? 94 : 0),
+    email: c.confidence?.email ?? (c.extractedEmail ? 92 : 0),
+    phoneOrWhatsapp: c.confidence?.phoneOrWhatsapp ?? (c.whatsappE164 || c.extractedPhone ? 88 : 0),
+    website: c.confidence?.website ?? (c.extractedWebsite ? 90 : 0),
+  };
+  const phone = c.extractedPhone || c.whatsappE164 || "";
+  const fileName = c.rawImagePath ? c.rawImagePath.split("/").pop() || c.id : `${c.id}.jpg`;
+  return {
+    cardId: c.id,
+    fileName,
+    thumbnailUrl: `/api/expo/batches/${encodeURIComponent(batchId)}/cards/${encodeURIComponent(c.id)}/image`,
+    imageSha256: c.imageSha256 || c.id,
+    skewAngleDeg: 0,
+    glareWarning: (c.warnings ?? []).some((w) => /反光|glare|模糊|blur/i.test(w)),
+    visionSlotId: c.visionSlotId || "env-gemini-vision",
+    stage: stageMap[c.status] ?? "ready",
+    fields: {
+      fullName: c.extractedName ?? "",
+      title: c.extractedTitle ?? "",
+      company: c.extractedCompany ?? "",
+      email: c.extractedEmail ?? "",
+      phoneOrWhatsapp: phone,
+      whatsappE164: c.whatsappE164 || normalizeE164Phone(phone, c.countryCode || "DE"),
+      website: c.extractedWebsite || (c.matchedRootDomain ? `https://${c.matchedRootDomain}` : ""),
+      countryCode: (c.countryCode || "DE").toUpperCase(),
+      language: c.language || "en",
+    },
+    confidence: conf,
+    needsQuickFix: Boolean(c.needsQuickFix),
+    quickFixedByHuman: false,
+    domainResolution: c.domainResolution ?? (c.matchedRootDomain ? "card_url" : "unresolved"),
+    resolvedRootDomain: c.matchedRootDomain ?? "",
+    boothNotes: c.boothNotes || "",
+    boothNo: c.boothNo,
+    grade: c.grade ?? "C",
+    previousGrade: c.previousGrade,
+    score: c.totalScore ?? 60,
+    mergedExisting: Boolean(c.mergedExistingAccount),
+    upgradedGrade: Boolean(c.upgradedGrade),
+    existingSources: c.mergedExistingAccount ? ["keyword_search", "expo_batch_card"] : ["expo_batch_card"],
+    channelTierLabel: c.grade === "A" ? "高意向真买家" : c.grade === "B" ? "潜力跟进买家" : "一般线索",
+    whatsappScript: c.whatsappScript || `Hi ${c.extractedName || "there"}, great meeting you at the trade show!`,
+    pushedToOutreach: false,
+    addedToRadar: false,
+    elapsedMs: c.elapsedMs ?? 0,
+    error: c.error,
+  };
+}
+
+export async function fetchLatestBackendExpoBatch(): Promise<{
+  batchId: string;
+  expoName: string;
+  status: string;
+  cards: ExpoCardRecord[];
+} | null> {
+  const res = await safeJsonFetch<{ ok: boolean; batches?: BackendExpoBatch[] }>("/api/expo/batches");
+  if (!res.ok || !res.data?.ok || !Array.isArray(res.data.batches)) return null;
+  const cardBatch = res.data.batches.find(
+    (b) => b.sourceType === "business_cards" && Array.isArray(b.cards) && b.cards.length > 0
+  );
+  if (!cardBatch) return null;
+  return {
+    batchId: cardBatch.id,
+    expoName: cardBatch.expoName,
+    status: cardBatch.status,
+    cards: cardBatch.cards.map((c) => mapBackendExpoCard(cardBatch.id, c)),
+  };
+}
+
+export async function uploadExpoCardBatchBackend(
+  files: File[],
+  expoName: string
+): Promise<{ ok: true; batch: BackendExpoBatch } | { ok: false; error: string }> {
+  const form = new FormData();
+  form.append("expoName", expoName);
+  form.append("concurrency", "6");
+  form.append("runS2Backcheck", "true");
+  form.append("async", "true");
+  for (const f of files) {
+    form.append("files", f, f.name);
+  }
+  const res = await safeJsonFetch<{ ok: boolean; batch?: BackendExpoBatch; error?: string }>(
+    "/api/expo/batches",
+    { method: "POST", body: form }
+  );
+  if (!res.ok || !res.data?.ok || !res.data.batch) {
+    return { ok: false, error: !res.ok ? res.error : res.data?.error || "上传失败" };
+  }
+  return { ok: true, batch: res.data.batch };
+}
+
+export async function fetchExpoBatchSnapshot(
+  batchId: string
+): Promise<BackendExpoBatch | null> {
+  const res = await safeJsonFetch<{ ok: boolean; batch?: BackendExpoBatch }>(
+    `/api/expo/batches/${encodeURIComponent(batchId)}`
+  );
+  if (!res.ok || !res.data?.ok || !res.data.batch) return null;
+  return res.data.batch;
+}
+
+export async function quickFixBackendExpoCard(
+  batchId: string,
+  cardId: string,
+  patch: {
+    fullName?: string;
+    title?: string;
+    company?: string;
+    email?: string;
+    phone?: string;
+    whatsapp?: string;
+    website?: string;
+    countryCode?: string;
+    boothNotes?: string;
+  }
+): Promise<boolean> {
+  const res = await safeJsonFetch(
+    `/api/expo/batches/${encodeURIComponent(batchId)}/cards/${encodeURIComponent(cardId)}`,
+    { method: "PATCH", body: JSON.stringify(patch) }
+  );
+  return res.ok;
+}
+
+export async function scrapeExhibitorsViaBackend(input: {
+  url?: string;
+  file?: File;
+  expoName: string;
+  maxExhibitors?: number;
+}): Promise<
+  | { ok: true; strategy: string; batchId: string; rows: ExhibitorRow[] }
+  | { ok: false; error: string }
+> {
+  type ApiResp = {
+    ok: boolean;
+    error?: string;
+    batch?: { id: string; mergedExistingCount?: number };
+    scrapeMode?: string;
+    exhibitors?: Array<{
+      companyName: string;
+      boothNo?: string;
+      countryCode?: string;
+      category?: string;
+      websiteUrl?: string;
+      rootDomain?: string;
+      domainResolution?: string;
+    }>;
+  };
+  let res: { ok: true; data: ApiResp } | { ok: false; status: number; error: string };
+  if (input.file) {
+    const form = new FormData();
+    form.append("expoName", input.expoName);
+    form.append("maxExhibitors", String(input.maxExhibitors ?? 50));
+    form.append("file", input.file, input.file.name);
+    res = await safeJsonFetch<ApiResp>("/api/expo/exhibitors/import", {
+      method: "POST",
+      body: form,
+    });
+  } else {
+    res = await safeJsonFetch<ApiResp>("/api/expo/exhibitors/import", {
+      method: "POST",
+      body: JSON.stringify({
+        url: input.url,
+        expoName: input.expoName,
+        maxExhibitors: input.maxExhibitors ?? 50,
+        runS2Backcheck: true,
+      }),
+    });
+  }
+  if (!res.ok || !res.data?.ok || !Array.isArray(res.data.exhibitors)) {
+    return { ok: false, error: !res.ok ? res.error : res.data?.error || "抽取失败" };
+  }
+  const rows: ExhibitorRow[] = res.data.exhibitors.map((ex, i) => {
+    const cc = (ex.countryCode || "DE").toUpperCase();
+    const dom = ex.rootDomain || normalizeDomainFromInput(ex.websiteUrl || "");
+    return {
+      id: `live_exh_${i}_${dom || i}`,
+      companyName: ex.companyName,
+      boothNo: ex.boothNo || `Booth #${i + 1}`,
+      countryCode: cc,
+      countryLabel: getCountryLabel(cc),
+      category: ex.category || "Industrial Equipment",
+      websiteUrl: ex.websiteUrl || (dom ? `https://${dom}` : ""),
+      rootDomain: dom,
+      domainSource:
+        ex.domainResolution === "search_fallback"
+          ? "search_enriched"
+          : dom
+          ? "directory_listed"
+          : "unresolved",
+      matchedExisting: false,
+      selected: cc !== "CN" && Boolean(dom),
+      enrichmentStatus: "enriched",
+      estimatedGrade: cc === "CN" ? "D" : "B",
+    };
+  });
+  return {
+    ok: true,
+    strategy: res.data.scrapeMode || "direct_html_cards",
+    batchId: res.data.batch?.id || "",
+    rows,
+  };
+}
+
+export async function runCsvImportViaBackend(input: {
+  file?: File;
+  text?: string;
+  fileName: string;
+  columnMapping?: Record<string, string>;
+}): Promise<
+  | {
+      ok: true;
+      batchId: string;
+      records: CsvRevivalRecord[];
+      summary: { totalUniqueDomains: number; revivedCount: number; cacheSkippedCount: number };
+    }
+  | { ok: false; error: string }
+> {
+  type ApiRow = {
+    rootDomain?: string;
+    companyName: string;
+    websiteUrl?: string;
+    countryCode?: string;
+    contactName?: string;
+    email?: string;
+    emailConfidence?: number;
+    sourceRowNumbers?: number[];
+    volumeSignal?: { summary?: string; shipmentCount?: number };
+    hsCodes?: string[];
+    notes?: string;
+    disposition?: string;
+    grade?: AccountGrade;
+    previousGrade?: AccountGrade;
+    totalScore?: number;
+    channelTier?: ChannelTier;
+    reason?: string;
+    eliminationDetail?: string;
+    cacheHit?: boolean;
+  };
+  type ApiBatch = {
+    id: string;
+    status: string;
+    stats?: {
+      aggregatedCompanies?: number;
+      revivedNew?: number;
+      revivedMerged?: number;
+      cacheSkipped?: number;
+    };
+    records?: ApiRow[];
+  };
+
+  let res:
+    | { ok: true; data: { ok: boolean; batch?: ApiBatch; error?: string } }
+    | { ok: false; status: number; error: string };
+  if (input.file) {
+    const form = new FormData();
+    form.append("file", input.file, input.fileName);
+    form.append("runSync", "true");
+    if (input.columnMapping) {
+      form.append("columnMapping", JSON.stringify(input.columnMapping));
+    }
+    res = await safeJsonFetch("/api/imports", { method: "POST", body: form });
+  } else {
+    res = await safeJsonFetch("/api/imports", {
+      method: "POST",
+      body: JSON.stringify({
+        fileName: input.fileName,
+        text: input.text,
+        columnMapping: input.columnMapping,
+        runSync: true,
+      }),
+    });
+  }
+
+  if (!res.ok || !res.data?.ok || !res.data.batch) {
+    return { ok: false, error: !res.ok ? res.error : res.data?.error || "导入失败" };
+  }
+  const batch = res.data.batch;
+  const records: CsvRevivalRecord[] = (batch.records ?? []).map((r, idx) => {
+    const cc = (r.countryCode || "DE").toUpperCase();
+    const disp: CsvRevivalRecord["disposition"] =
+      r.disposition === "revived_merged" || r.disposition === "merged_existing" || r.disposition === "merged_upgrade"
+        ? "merged_upgrade"
+        : r.disposition === "cache_skipped" || r.cacheHit
+        ? "cache_skipped"
+        : r.disposition === "revived_new" || r.disposition === "revived" || r.disposition === "revived_buyer"
+        ? "revived_buyer"
+        : "eliminated";
+    const tier = r.channelTier ?? "unknown";
+    const grade = r.grade ?? "C";
+    const dom = r.rootDomain || `row_${idx + 1}.invalid`;
+    const shipCount = r.volumeSignal?.shipmentCount ?? r.sourceRowNumbers?.length ?? 1;
+    return {
+      id: `imp_${batch.id}_${idx}`,
+      rootDomain: dom,
+      companyName: r.companyName,
+      websiteUrl: r.websiteUrl || `https://${dom}`,
+      countryCode: cc,
+      tradeBloc: countryToTradeBloc(cc),
+      contactName: r.contactName || "",
+      email: r.email || "",
+      emailConfidence: r.emailConfidence ?? 0,
+      shipmentCount: shipCount,
+      volumeSignal: r.volumeSignal?.summary || `${shipCount} 票提单`,
+      hsCodes: r.hsCodes ?? [],
+      notes: r.notes || "",
+      disposition: disp,
+      grade,
+      previousGrade: r.previousGrade,
+      totalScore: r.totalScore ?? 50,
+      channelTier: tier,
+      channelTierLabel: CHANNEL_TIER_ZH[tier] ?? tier,
+      reason: r.eliminationDetail || r.reason || "后端清洗完成",
+      cacheHitSavedUsd: disp === "cache_skipped" ? 0.04 : 0,
+      mergedSources: ["csv_revival"],
+      selected: disp === "revived_buyer" || disp === "merged_upgrade",
+    };
+  });
+  return {
+    ok: true,
+    batchId: batch.id,
+    records,
+    summary: {
+      totalUniqueDomains: batch.stats?.aggregatedCompanies ?? records.length,
+      revivedCount:
+        (batch.stats?.revivedNew ?? 0) + (batch.stats?.revivedMerged ?? 0) ||
+        records.filter((x) => x.disposition === "revived_buyer" || x.disposition === "merged_upgrade").length,
+      cacheSkippedCount:
+        batch.stats?.cacheSkipped ?? records.filter((x) => x.disposition === "cache_skipped").length,
+    },
+  };
 }
