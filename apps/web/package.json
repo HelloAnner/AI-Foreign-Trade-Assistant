@@ -12,6 +12,7 @@
   "dependencies": {
     "@fta/contact-score": "*",
     "@fta/core": "*",
+    "@fta/csv-crm": "*",
     "@fta/expo-engine": "*",
     "@fta/hunter-engine": "*",
     "@fta/s0-playbook": "*",

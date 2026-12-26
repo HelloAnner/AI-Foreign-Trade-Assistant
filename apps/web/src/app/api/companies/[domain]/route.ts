@@ -2,8 +2,11 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { getFtaRuntime } from "@fta/core";
 import { DmuContactSchema } from "@fta/shared";
+import { AccountPatchRequestSchema } from "@fta/csv-crm";
+import { getCustomerHubService } from "@/lib/csv-crm-runtime";
 import { jsonError, jsonOk } from "@/lib/http";
 
+export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const UpsertDmuBodySchema = DmuContactSchema.partial().extend({
@@ -15,12 +18,42 @@ export async function GET(
   context: { params: Promise<{ domain: string }> },
 ) {
   const { domain } = await context.params;
-  const runtime = await getFtaRuntime();
-  const workspace = await runtime.db.getCompany360(decodeURIComponent(domain));
-  if (!workspace) {
-    return jsonError(`Company workspace '${domain}' not found`, 404);
+  const decoded = decodeURIComponent(domain);
+  const [runtime, hub] = await Promise.all([getFtaRuntime(), getCustomerHubService()]);
+  const [workspace, archive] = await Promise.all([
+    runtime.db.getCompany360(decoded),
+    hub.getCompany360Archive(decoded),
+  ]);
+  if (!workspace || !archive) {
+    return jsonError(`Company workspace '${decoded}' not found`, 404);
   }
-  return jsonOk({ ok: true, workspace });
+  return jsonOk({ ok: true, workspace, archive });
+}
+
+export async function PATCH(
+  req: NextRequest,
+  context: { params: Promise<{ domain: string }> },
+) {
+  const { domain } = await context.params;
+  const decoded = decodeURIComponent(domain);
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return jsonError("Invalid JSON body", 400);
+  }
+
+  const parsed = AccountPatchRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return jsonError("Validation failed", 400, parsed.error.flatten());
+  }
+
+  const hub = await getCustomerHubService();
+  const account = await hub.updateAccount(decoded, parsed.data);
+  if (!account) {
+    return jsonError(`Company workspace '${decoded}' not found`, 404);
+  }
+  return jsonOk({ ok: true, account });
 }
 
 export async function POST(
@@ -55,4 +88,18 @@ export async function POST(
     },
   });
   return jsonOk({ ok: true, contact }, 201);
+}
+
+export async function DELETE(
+  _req: NextRequest,
+  context: { params: Promise<{ domain: string }> },
+) {
+  const { domain } = await context.params;
+  const decoded = decodeURIComponent(domain);
+  const runtime = await getFtaRuntime();
+  const deleted = await runtime.db.deleteAccount(decoded);
+  if (!deleted) {
+    return jsonError(`Company workspace '${decoded}' not found`, 404);
+  }
+  return jsonOk({ ok: true, deleted: true, rootDomain: decoded });
 }
