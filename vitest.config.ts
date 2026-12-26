@@ -12,6 +12,7 @@ export default defineConfig({
       "@fta/expo-engine": path.resolve(__dirname, "packages/expo-engine/src/index.ts"),
       "@fta/csv-crm": path.resolve(__dirname, "packages/csv-crm/src/index.ts"),
       "@fta/radar-engine": path.resolve(__dirname, "packages/radar-engine/src/index.ts"),
+      "@fta/outreach-engine": path.resolve(__dirname, "packages/outreach-engine/src/index.ts"),
       "@": path.resolve(__dirname, "apps/web/src"),
     },
   },

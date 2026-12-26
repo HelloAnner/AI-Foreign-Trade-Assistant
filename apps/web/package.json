@@ -15,6 +15,7 @@
     "@fta/csv-crm": "*",
     "@fta/expo-engine": "*",
     "@fta/hunter-engine": "*",
+    "@fta/outreach-engine": "*",
     "@fta/radar-engine": "*",
     "@fta/s0-playbook": "*",
     "@fta/shared": "*",
