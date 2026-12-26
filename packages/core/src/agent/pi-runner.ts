@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { Agent, type AgentEvent, type AgentTool, type StreamFn } from "@mariozechner/pi-agent-core";
-import type { AssistantMessage, Model } from "@mariozechner/pi-ai";
+import type { AssistantMessage, ImageContent, Model } from "@mariozechner/pi-ai";
 import type { ZodType, ZodTypeDef } from "zod";
 import type { AgentId } from "@fta/shared";
 import { FileWorkspaceDb } from "../storage/workspace-db.js";
@@ -12,6 +12,8 @@ export interface PiAgentSkeletonOptions<TOutput> {
   rootDomain?: string;
   systemPrompt: string;
   userPrompt: string;
+  /** Optional native multimodal image blocks (e.g. A4 business card direct recognition). */
+  images?: ImageContent[];
   model: Model<any>;
   tools?: AgentTool<any>[];
   outputSchema: ZodType<TOutput, ZodTypeDef, unknown>;
@@ -130,7 +132,11 @@ export async function runPiAgentWithContract<TOutput>(
   }, timeoutMs);
 
   try {
-    await agent.prompt(options.userPrompt);
+    if (options.images && options.images.length > 0) {
+      await agent.prompt(options.userPrompt, options.images);
+    } else {
+      await agent.prompt(options.userPrompt);
+    }
     await agent.waitForIdle();
 
     const firstText = extractLastAssistantText(agent.state.messages);

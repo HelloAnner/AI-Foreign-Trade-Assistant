@@ -9,6 +9,7 @@ export default defineConfig({
       "@fta/s0-playbook": path.resolve(__dirname, "packages/s0-playbook/src/index.ts"),
       "@fta/contact-score": path.resolve(__dirname, "packages/contact-score/src/index.ts"),
       "@fta/hunter-engine": path.resolve(__dirname, "packages/hunter-engine/src/index.ts"),
+      "@fta/expo-engine": path.resolve(__dirname, "packages/expo-engine/src/index.ts"),
     },
   },
   test: {

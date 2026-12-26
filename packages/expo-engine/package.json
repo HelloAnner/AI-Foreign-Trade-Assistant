@@ -1,0 +1,30 @@
+{
+  "name": "@fta/expo-engine",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Scenario 2 Backend (A4): Native Multimodal Business Card Recognition (zero standalone OCR), Two-Level Website Completion, Universal Exhibitor Directory URL/Excel Scraper, Atomic Domain Merge & Monotonic Grade Upgrade, and Booth 55s Live Proposal Pipeline",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@fta/contact-score": "*",
+    "@fta/core": "*",
+    "@fta/hunter-engine": "*",
+    "@fta/shared": "*",
+    "@mariozechner/pi-agent-core": "^0.73.1",
+    "@mariozechner/pi-ai": "^0.73.1",
+    "tldts": "^7.0.15",
+    "zod": "^3.24.2"
+  }
+}
