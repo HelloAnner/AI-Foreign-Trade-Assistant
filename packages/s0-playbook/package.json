@@ -1,0 +1,38 @@
+{
+  "name": "@fta/s0-playbook",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "S0 Company Weaponry, PDF Catalog Bookshelf, 8-Dimension ICP Rules Engine, Benchmark URL Reverse-ICP Pi Agent & Multi-Channel Connectivity Diagnostics",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@mariozechner/pi-agent-core": "^0.73.1",
+    "@mariozechner/pi-ai": "^0.73.1",
+    "imapflow": "^1.0.180",
+    "nodemailer": "^6.10.0",
+    "pdf-parse": "^2.4.5",
+    "tldts": "^7.0.15",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/nodemailer": "^6.4.17",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.2"
+  }
+}
