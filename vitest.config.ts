@@ -6,6 +6,7 @@ export default defineConfig({
     alias: {
       "@fta/shared": path.resolve(__dirname, "packages/shared/src/index.ts"),
       "@fta/core": path.resolve(__dirname, "packages/core/src/index.ts"),
+      "@fta/s0-playbook": path.resolve(__dirname, "packages/s0-playbook/src/index.ts"),
     },
   },
   test: {

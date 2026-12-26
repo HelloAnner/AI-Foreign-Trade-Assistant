@@ -1,48 +1,71 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import fs from "node:fs";
+import path from "node:path";
+import { Plus_Jakarta_Sans, JetBrains_Mono, Newsreader } from "next/font/google";
 import "./globals.css";
+import { DemoMaskProvider } from "@/contexts/demo-mask-context";
+import { AuthProvider } from "@/contexts/auth-context";
+import { WorkspaceProvider } from "@/contexts/workspace-context";
+import { AppShell } from "@/components/shell/AppShell";
+
+const plusJakarta = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700", "800"],
+  variable: "--font-jakarta",
+  display: "swap",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-jetbrains",
+  display: "swap",
+});
+
+const newsreader = Newsreader({
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  variable: "--font-newsreader",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
-  title: "外贸获客 Agent 作战台 · AI Foreign Trade Assistant",
-  description: "Pure TypeScript + Pi Agent + Local File Workspace DB",
+  title: "TradePilot · AI 外贸获客与大客户作战台",
+  description:
+    "纯 TypeScript + Pi Agent 六循环外贸获客作战系统：我方武器库、8 维 ICP 与采购决策人（DMU）挖掘、四层验活与 IMAP 回信熔断。",
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+function detectMountedBackend(): boolean {
+  if (process.env.NEXT_PUBLIC_API_BASE) return true;
+  try {
+    const s0Route = path.join(process.cwd(), "src", "app", "api", "s0", "company", "route.ts");
+    const providersRoute = path.join(process.cwd(), "src", "app", "api", "providers", "route.ts");
+    return fs.existsSync(s0Route) || fs.existsSync(providersRoute);
+  } catch {
+    return false;
+  }
+}
+
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
+  const backendMounted = detectMountedBackend();
+
   return (
-    <html lang="zh-CN">
-      <body className="min-h-screen bg-[#FAF9F5] text-[#141413]">
-        <header className="border-b border-[#E5E2D9] bg-[#FAF9F5]/90 backdrop-blur">
-          <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-3.5">
-            <div className="flex items-center gap-3">
-              <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[#D97757] text-xs font-semibold text-white">
-                Pi
-              </span>
-              <div>
-                <div className="text-sm font-semibold tracking-tight">外贸获客 Agent 作战台</div>
-                <div className="text-[11px] text-[#5C5A54]">
-                  Pure TS · Pi Agent Core · data/ File DB
-                </div>
-              </div>
-            </div>
-            <nav className="flex items-center gap-5 text-sm text-[#5C5A54]">
-              <Link href="/" className="hover:text-[#141413]">
-                基座状态
-              </Link>
-              <Link href="/settings/providers" className="hover:text-[#141413]">
-                10 · 模型与接口配置
-              </Link>
-              <a
-                href="/api/openapi"
-                target="_blank"
-                rel="noreferrer"
-                className="rounded-md border border-[#E5E2D9] bg-white px-2.5 py-1 text-xs font-medium text-[#141413] hover:bg-[#F2F0E8]"
-              >
-                OpenAPI 3.1
-              </a>
-            </nav>
-          </div>
-        </header>
-        <main className="mx-auto max-w-6xl px-6 py-8">{children}</main>
+    <html
+      lang="zh-CN"
+      className={`${plusJakarta.variable} ${jetbrainsMono.variable} ${newsreader.variable}`}
+    >
+      <body>
+        <DemoMaskProvider>
+          <AuthProvider backendMounted={backendMounted}>
+            <WorkspaceProvider backendMounted={backendMounted}>
+              <AppShell>{children}</AppShell>
+            </WorkspaceProvider>
+          </AuthProvider>
+        </DemoMaskProvider>
       </body>
     </html>
   );

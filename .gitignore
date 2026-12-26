@@ -42,11 +42,13 @@ temp/
 
 # Node / Next.js / TypeScript Artifacts
 **/node_modules/
+.next/
 **/.next/
 **/.pnpm-store/
 **/.yarn/*
 **/dist/
 **/out/
+*.tsbuildinfo
 **/*.tsbuildinfo
 npm-debug.log*
 yarn-debug.log*
