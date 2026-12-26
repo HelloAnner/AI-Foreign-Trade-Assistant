@@ -106,6 +106,7 @@ export const NotificationWebhookSlotSchema = z.object({
   label: z.string().min(1),
   enabled: z.boolean().default(true),
   secretRef: z.string().min(1),
+  signSecretRef: z.string().min(1).optional(),
 });
 export type NotificationWebhookSlot = z.infer<typeof NotificationWebhookSlotSchema>;
 

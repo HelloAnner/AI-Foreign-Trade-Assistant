@@ -18,6 +18,7 @@ export function buildOpenApiSpec() {
       { name: "Providers", description: "Page 10 multi-provider routing & AES-256-GCM masked secrets" },
       { name: "Companies", description: "One-company-per-folder 360° customer asset hub, DMU contacts, evidence & ICP feedback" },
       { name: "Imports", description: "Entry ③ Customs/Google Maps CSV & Excel dead-list smart revival pipeline" },
+      { name: "Radar", description: "Scenario 3 Watchlist buyer/competitor radar, L1/L2 semantic diff, cooldown ledger & Feishu/WeCom alert cards" },
       { name: "Tasks & SSE", description: "Async task queue and SSE event bus with Last-Event-ID replay" },
       { name: "Cache", description: "3-tier cache & scanned-domains.jsonl cost-saving metrics" },
     ],
@@ -236,6 +237,113 @@ export function buildOpenApiSpec() {
           tags: ["Cache"],
           summary: "Inspect 3-tier cache counts, scanned-domains dedup ledger, and estimated cost saved",
           responses: { "200": { description: "Cache metrics" } },
+        },
+      },
+      "/api/radar/watchlist": {
+        get: {
+          tags: ["Radar"],
+          summary: "List monitored A/B buyers and key competitors in Watchlist with latest snapshot stats",
+          responses: { "200": { description: "Watchlist inventory and funnel metrics" } },
+        },
+        post: {
+          tags: ["Radar"],
+          summary: "Add a buyer/competitor to Watchlist or batch-import A/B accounts from CRM",
+          responses: { "201": { description: "Created or updated watchlist entries" } },
+        },
+      },
+      "/api/radar/watchlist/{domain}": {
+        get: {
+          tags: ["Radar"],
+          summary: "Get Watchlist item detail, recent snapshots, and active alerts for a domain",
+          responses: { "200": { description: "Watchlist item detail" }, "404": { description: "Not found" } },
+        },
+        patch: {
+          tags: ["Radar"],
+          summary: "Update watchUrls, targetType, cadenceHours, searchQueries, notes, or active status",
+          responses: { "200": { description: "Updated watchlist item" }, "404": { description: "Not found" } },
+        },
+        delete: {
+          tags: ["Radar"],
+          summary: "Remove a domain from Watchlist",
+          responses: { "200": { description: "Removed watchlist item" }, "404": { description: "Not found" } },
+        },
+      },
+      "/api/radar/inspect": {
+        post: {
+          tags: ["Radar"],
+          summary: "Trigger one-click immediate Watchlist inspection (all active or selected domains)",
+          responses: { "200": { description: "Inspection run summary, detected alerts & delivery status" } },
+        },
+      },
+      "/api/radar/runs": {
+        get: {
+          tags: ["Radar"],
+          summary: "List historical radar inspection runs and denoising funnel statistics",
+          responses: { "200": { description: "Radar run summaries" } },
+        },
+      },
+      "/api/radar/runs/{runId}": {
+        get: {
+          tags: ["Radar"],
+          summary: "Get detailed metrics and alert IDs for a specific radar inspection run",
+          responses: { "200": { description: "Radar run summary" }, "404": { description: "Not found" } },
+        },
+      },
+      "/api/radar/alerts": {
+        get: {
+          tags: ["Radar"],
+          summary: "List radar business opportunity & competitor anomaly alerts with filtering",
+          responses: { "200": { description: "Radar alert list" } },
+        },
+      },
+      "/api/radar/alerts/{alertId}": {
+        get: {
+          tags: ["Radar"],
+          summary: "Get single radar alert with before/after diff excerpts, historical notes, and outreach draft",
+          responses: { "200": { description: "Radar alert detail" }, "404": { description: "Not found" } },
+        },
+        patch: {
+          tags: ["Radar"],
+          summary: "Update alert status (unread / reviewed / queued_for_outreach / dismissed)",
+          responses: { "200": { description: "Updated alert" }, "404": { description: "Not found" } },
+        },
+      },
+      "/api/radar/alerts/{alertId}/push": {
+        post: {
+          tags: ["Radar"],
+          summary: "Push or retry Feishu Interactive Card 2.0 / WeCom Markdown alert delivery",
+          responses: { "200": { description: "Card delivery results" }, "404": { description: "Not found" } },
+        },
+      },
+      "/api/radar/drafts/{draftId}": {
+        get: {
+          tags: ["Radar"],
+          summary: "Fetch auto-drafted radar outreach email & WhatsApp message for /outreach?draftId=... review",
+          responses: { "200": { description: "Radar outreach draft" }, "404": { description: "Not found" } },
+        },
+      },
+      "/api/radar/scheduler": {
+        get: {
+          tags: ["Radar"],
+          summary: "Inspect background periodic radar scheduler status and due count",
+          responses: { "200": { description: "Scheduler status" } },
+        },
+        post: {
+          tags: ["Radar"],
+          summary: "Start, stop, or trigger due check on the periodic radar scheduler",
+          responses: { "200": { description: "Updated scheduler status" } },
+        },
+      },
+      "/api/radar/cooldown": {
+        get: {
+          tags: ["Radar"],
+          summary: "List active 14-day cooldown dedup ledger entries",
+          responses: { "200": { description: "Cooldown entries" } },
+        },
+        delete: {
+          tags: ["Radar"],
+          summary: "Clear cooldown entry by dedupKey or domain (for manual re-alerting or demos)",
+          responses: { "200": { description: "Cleared count" } },
         },
       },
     },

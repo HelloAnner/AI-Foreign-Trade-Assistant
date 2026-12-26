@@ -1,0 +1,26 @@
+{
+  "name": "@fta/radar-engine",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Scenario 3 Backend (A5): Watchlist Buyer/Competitor Radar, L1/L2 Semantic Diff Denoising, External News/Hiring/Executive Signal Detection, 14-Day Cooldown Ledger, Auto Outreach Drafting & Feishu/WeCom Alert Card Engine",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@fta/core": "*",
+    "@fta/hunter-engine": "*",
+    "@fta/shared": "*",
+    "zod": "^3.24.2"
+  }
+}
