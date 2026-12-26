@@ -18,6 +18,7 @@ export function buildOpenApiSpec() {
       { name: "Providers", description: "Page 10 multi-provider routing & AES-256-GCM masked secrets" },
       { name: "Companies", description: "One-company-per-folder 360° customer asset hub, DMU contacts, evidence & ICP feedback" },
       { name: "Imports", description: "Entry ③ Customs/Google Maps CSV & Excel dead-list smart revival pipeline" },
+      { name: "Outreach", description: "S4 3-scenario Anti-AI multi-language copy engine, PDF attachment matcher, WhatsApp wa.me generator & anti-spam throttled timezone send queue" },
       { name: "Tasks & SSE", description: "Async task queue and SSE event bus with Last-Event-ID replay" },
       { name: "Cache", description: "3-tier cache & scanned-domains.jsonl cost-saving metrics" },
     ],
@@ -236,6 +237,86 @@ export function buildOpenApiSpec() {
           tags: ["Cache"],
           summary: "Inspect 3-tier cache counts, scanned-domains dedup ledger, and estimated cost saved",
           responses: { "200": { description: "Cache metrics" } },
+        },
+      },
+      "/api/outreach/board": {
+        get: {
+          tags: ["Outreach"],
+          summary: "Retrieve Page 08 outreach review board snapshot, 4-column lanes, sender quotas & PDF assets",
+          responses: { "200": { description: "Outreach board snapshot" } },
+        },
+      },
+      "/api/outreach/drafts": {
+        get: {
+          tags: ["Outreach"],
+          summary: "List generated 3-scenario outreach drafts across companies",
+          responses: { "200": { description: "Outreach drafts list" } },
+        },
+      },
+      "/api/outreach/drafts/generate": {
+        post: {
+          tags: ["Outreach"],
+          summary: "Generate a 1-to-1 Anti-AI audited draft (cold/expo/radar) in EN/DE/FR/ES/AR/JA with matched PDFs, LinkedIn icebreaker & WhatsApp wa.me link",
+          responses: { "201": { description: "Generated outreach draft" } },
+        },
+      },
+      "/api/outreach/drafts/{draftId}": {
+        patch: {
+          tags: ["Outreach"],
+          summary: "Update draft copy, 1-click switch language (EN/DE/FR/ES/AR/JA), toggle PDF attachments, or record yellow-contact manual approval",
+          responses: { "200": { description: "Updated outreach draft" }, "404": { description: "Draft not found" } },
+        },
+      },
+      "/api/outreach/queue": {
+        get: {
+          tags: ["Outreach"],
+          summary: "List throttled send queue jobs and multi-inbox daily quota / warmup status",
+          responses: { "200": { description: "Queue jobs and sender quota summary" } },
+        },
+      },
+      "/api/outreach/queue/enqueue": {
+        post: {
+          tags: ["Outreach"],
+          summary: "Run 4-gate preflight wall (85/55 gate, suppression, MX+sequence, <=10MB PDF) and enqueue drafts into timezone-throttled queue",
+          responses: { "201": { description: "Enqueued jobs" }, "422": { description: "Preflight rejected" } },
+        },
+      },
+      "/api/outreach/queue/process": {
+        post: {
+          tags: ["Outreach"],
+          summary: "Process due send-queue jobs with multi-inbox round-robin, random jitter & redacted SMTP diagnostics",
+          responses: { "200": { description: "Dispatch batch report" } },
+        },
+      },
+      "/api/outreach/queue/{jobId}": {
+        delete: {
+          tags: ["Outreach"],
+          summary: "Cancel a queued send job",
+          responses: { "200": { description: "Cancelled job" }, "404": { description: "Job not found" } },
+        },
+      },
+      "/api/outreach/suppression": {
+        get: {
+          tags: ["Outreach"],
+          summary: "List global unsubscribe & bounce suppression blacklist entries",
+          responses: { "200": { description: "Suppression list" } },
+        },
+        post: {
+          tags: ["Outreach"],
+          summary: "Add an email or rootDomain to data/config/suppression.jsonl",
+          responses: { "201": { description: "Added suppression entry" } },
+        },
+        delete: {
+          tags: ["Outreach"],
+          summary: "Remove an entry from suppression blacklist",
+          responses: { "200": { description: "Removal status" } },
+        },
+      },
+      "/api/outreach/whatsapp": {
+        post: {
+          tags: ["Outreach"],
+          summary: "Generate a <=260 char conversational WhatsApp script in EN/DE/FR/ES/AR/JA and canonical wa.me deep link",
+          responses: { "200": { description: "WhatsApp script & wa.me link" } },
         },
       },
     },

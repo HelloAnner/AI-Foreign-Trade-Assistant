@@ -1,0 +1,33 @@
+{
+  "name": "@fta/outreach-engine",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "S4 Multi-Channel Anti-AI Outreach Engine (Cold Email + LinkedIn / Expo + PDF + WhatsApp / Radar Strike) & Anti-Spam Timezone Throttled SMTP Send Queue",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@fta/contact-score": "*",
+    "@fta/core": "*",
+    "@fta/hunter-engine": "*",
+    "@fta/s0-playbook": "*",
+    "@fta/shared": "*",
+    "nodemailer": "^6.10.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/nodemailer": "^6.4.17"
+  }
+}
