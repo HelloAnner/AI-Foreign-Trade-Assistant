@@ -254,14 +254,16 @@ export class OutreachSendQueue {
     const seq = await this.runtime.db.getSequence(rootDomain);
     let mxAndSequence = { passed: true, code: "OK_MX_AND_SEQUENCE", detail: "" };
 
-    if (seq && (seq.status === "replied_circuit_broken" || seq.status === "unsubscribed")) {
+    if (seq && (seq.status === "replied_circuit_broken" || seq.status === "unsubscribed" || seq.status === "paused")) {
       mxAndSequence = {
         passed: false,
         code:
           seq.status === "replied_circuit_broken"
             ? "ERR_SEQUENCE_CIRCUIT_BROKEN"
-            : "ERR_SEQUENCE_UNSUBSCRIBED",
-        detail: `Sequence for ${rootDomain} is locked in "${seq.status}" state; sending is prohibited.`,
+            : seq.status === "unsubscribed"
+              ? "ERR_SEQUENCE_UNSUBSCRIBED"
+              : "ERR_SEQUENCE_PAUSED",
+        detail: `Sequence for ${rootDomain} is locked in "${seq.status}" state${seq.pausedReason ? ` (${seq.pausedReason})` : ""}; sending is prohibited.`,
       };
       errorCodes.push(mxAndSequence.code);
     } else {
@@ -664,6 +666,241 @@ export class OutreachSendQueue {
     });
   }
 
+  /**
+   * Cancels ALL queued jobs for a given company rootDomain atomically.
+   * Called by the IMAP circuit breaker, unsubscribe handler, and hard-bounce handler.
+   */
+  async cancelPendingJobsForDomain(rootDomain: string, reason: string): Promise<OutreachQueueJob[]> {
+    const normDomain = normalizeRootDomain(rootDomain);
+    if (!normDomain) return [];
+    return this.lock.run("global:outreach-queue", async () => {
+      const jobs = await this.listJobs();
+      const nowIso = this.nowFn().toISOString();
+      const cancelled: OutreachQueueJob[] = [];
+
+      for (let i = 0; i < jobs.length; i++) {
+        const job = jobs[i]!;
+        if (job.rootDomain === normDomain && job.status === "queued") {
+          const nextJob: OutreachQueueJob = {
+            ...job,
+            status: "cancelled",
+            lastErrorCode: "CANCELLED_BY_CIRCUIT_BREAKER",
+            lastError: reason,
+            diagnosticLog: [...job.diagnosticLog, `[${nowIso}] CANCELLED: ${reason}`],
+            updatedAt: nowIso,
+          };
+          jobs[i] = nextJob;
+          cancelled.push(nextJob);
+        }
+      }
+
+      if (cancelled.length > 0) {
+        await this.saveJobs(jobs);
+      }
+      return cancelled;
+    });
+  }
+
+  /**
+   * Reschedules all queued jobs for a given company rootDomain (e.g., on Auto-Submitted / OOO reply).
+   */
+  async reschedulePendingJobsForDomain(
+    rootDomain: string,
+    scheduledAtIso: string,
+    reason: string,
+  ): Promise<OutreachQueueJob[]> {
+    const normDomain = normalizeRootDomain(rootDomain);
+    if (!normDomain) return [];
+    return this.lock.run("global:outreach-queue", async () => {
+      const jobs = await this.listJobs();
+      const nowIso = this.nowFn().toISOString();
+      const updated: OutreachQueueJob[] = [];
+
+      for (let i = 0; i < jobs.length; i++) {
+        const job = jobs[i]!;
+        if (job.rootDomain === normDomain && job.status === "queued") {
+          const nextJob: OutreachQueueJob = {
+            ...job,
+            scheduledAt: scheduledAtIso,
+            diagnosticLog: [...job.diagnosticLog, `[${nowIso}] RESCHEDULED -> ${scheduledAtIso}: ${reason}`],
+            updatedAt: nowIso,
+          };
+          jobs[i] = nextJob;
+          updated.push(nextJob);
+        }
+      }
+
+      if (updated.length > 0) {
+        await this.saveJobs(jobs);
+      }
+      return updated;
+    });
+  }
+
+  /**
+   * Enqueues a follow-up step (D3/D7/D14) through the exact same 4-gate preflight wall
+   * and multi-inbox anti-spam throttle queue, carrying RFC In-Reply-To & References headers.
+   */
+  async enqueueSequenceStep(params: {
+    rootDomain: string;
+    companyName: string;
+    contactId: string;
+    contactName: string;
+    contactEmail: string;
+    scenario: OutreachQueueJob["scenario"];
+    language: OutreachQueueJob["language"];
+    stepKey: "D3" | "D7" | "D14";
+    subject: string;
+    bodyText: string;
+    bodyHtml?: string;
+    inReplyTo?: string;
+    references?: string[];
+    timezone: string;
+    countryCode: string;
+    preferredScheduledAt?: string;
+    senderAccountId?: string;
+    manualApproved?: boolean;
+    manualApprovedBy?: string;
+    skipMxLiveCheck?: boolean;
+  }): Promise<{
+    ok: boolean;
+    job?: OutreachQueueJob;
+    preflight: PreflightCheckResult;
+    error?: string;
+  }> {
+    return this.lock.run("global:outreach-queue", async () => {
+      const preflight = await this.runPreflightChecks({
+        rootDomain: params.rootDomain,
+        contactId: params.contactId,
+        contactEmail: params.contactEmail,
+        attachmentPaths: [],
+        manualApproved: params.manualApproved,
+        manualApprovedBy: params.manualApprovedBy,
+        skipMxLiveCheck: params.skipMxLiveCheck,
+      });
+
+      if (!preflight.passed) {
+        return {
+          ok: false,
+          preflight,
+          error: `Preflight blocked (${preflight.errorCodes.join(", ")})`,
+        };
+      }
+
+      const now = this.nowFn();
+      const existingJobs = await this.listJobs();
+      const normDomain = normalizeRootDomain(params.rootDomain);
+
+      // Idempotency guard: avoid duplicating an already queued/sent job for the exact same domain + stepKey
+      const dup = existingJobs.find(
+        (j) =>
+          j.rootDomain === normDomain &&
+          j.stepKey === params.stepKey &&
+          (j.status === "queued" || j.status === "sending" || j.status === "sent"),
+      );
+      if (dup) {
+        return { ok: true, job: dup, preflight };
+      }
+
+      const reservedCounts = new Map<string, number>();
+      const latestScheduledPerSender = new Map<string, number>();
+      for (const job of existingJobs) {
+        if ((job.status === "queued" || job.status === "sending") && job.senderAccountId) {
+          reservedCounts.set(job.senderAccountId, (reservedCounts.get(job.senderAccountId) ?? 0) + 1);
+          const t = Date.parse(job.scheduledAt);
+          const prev = latestScheduledPerSender.get(job.senderAccountId) ?? 0;
+          if (t > prev) latestScheduledPerSender.set(job.senderAccountId, t);
+        }
+      }
+
+      const selected =
+        (await this.selectSenderAccount({
+          preferredAccountId: params.senderAccountId,
+          reservedCounts,
+          now,
+        })) ??
+        (await this.selectSenderAccount({
+          reservedCounts,
+          now,
+        }));
+
+      if (!selected) {
+        return {
+          ok: false,
+          preflight,
+          error: "ERR_NO_SENDER_QUOTA: No enabled SMTP sender account with remaining daily quota.",
+        };
+      }
+
+      const jitterDelaySec = computeRandomJitterSeconds(
+        selected.account.minIntervalSec,
+        selected.account.maxIntervalSec,
+        this.randomFn,
+      );
+
+      const preferredMs = params.preferredScheduledAt ? Date.parse(params.preferredScheduledAt) : now.getTime();
+      const senderFloorMs = Math.max(
+        now.getTime(),
+        Number.isFinite(preferredMs) ? preferredMs : now.getTime(),
+        selected.state.nextAvailableAt ? Date.parse(selected.state.nextAvailableAt) : 0,
+        latestScheduledPerSender.has(selected.account.id)
+          ? latestScheduledPerSender.get(selected.account.id)! + jitterDelaySec * 1000
+          : 0,
+      );
+
+      const window = computeNextSendWindow({
+        timezone: params.timezone,
+        countryCode: params.countryCode,
+        referenceTime: new Date(senderFloorMs),
+        randomFn: this.randomFn,
+      });
+
+      const nowIso = now.toISOString();
+      const job = OutreachQueueJobSchema.parse({
+        id: `qjob_${crypto.randomBytes(6).toString("hex")}`,
+        draftId: `seqstep_${normDomain}_${params.stepKey.toLowerCase()}`,
+        rootDomain: normDomain,
+        companyName: params.companyName,
+        contactId: params.contactId,
+        contactName: params.contactName,
+        contactEmail: params.contactEmail,
+        scenario: params.scenario,
+        language: params.language,
+        stepKey: params.stepKey,
+        senderAccountId: selected.account.id,
+        senderFromEmail: selected.account.fromEmail,
+        subject: params.subject,
+        bodyText: params.bodyText,
+        bodyHtml: params.bodyHtml,
+        attachmentPaths: [],
+        attachmentAssetIds: [],
+        timezone: window.timezone,
+        countryCode: params.countryCode,
+        scheduledAt: window.scheduledAt,
+        jitterDelaySec,
+        manualApproved: params.manualApproved ?? false,
+        manualApprovedBy: params.manualApprovedBy,
+        status: "queued",
+        attempts: 0,
+        maxAttempts: 3,
+        inReplyTo: params.inReplyTo,
+        references: params.references ?? (params.inReplyTo ? [params.inReplyTo] : []),
+        preflightChecks: preflight,
+        diagnosticLog: [
+          `[${nowIso}] Enqueued sequence step ${params.stepKey} via sender=${selected.account.fromEmail}, inReplyTo=${params.inReplyTo ?? "none"}, scheduledAt=${window.scheduledAt}`,
+        ],
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+
+      existingJobs.push(job);
+      await this.saveJobs(existingJobs);
+      await this.syncSequenceOnEnqueue(job);
+
+      return { ok: true, job, preflight };
+    });
+  }
+
   // ==================== Dispatch & Queue Processing ====================
 
   /**
@@ -897,10 +1134,12 @@ export class OutreachSendQueue {
             html: job.bodyHtml,
             messageId: rfcMessageId,
             inReplyTo: job.inReplyTo,
+            references: job.references.length > 0 ? job.references : job.inReplyTo ? [job.inReplyTo] : undefined,
             headers: {
               "List-Unsubscribe": `<mailto:${account.fromEmail}?subject=unsubscribe>`,
               "X-FTA-Domain": job.rootDomain,
               "X-FTA-Scenario": job.scenario,
+              "X-FTA-Step": job.stepKey,
             },
             attachments: nodemailerAttachments,
           });
@@ -983,6 +1222,8 @@ export class OutreachSendQueue {
             subject: job.subject,
             bodyText: job.bodyText,
             rfcMessageId,
+            inReplyTo: job.inReplyTo,
+            references: job.references,
             attachments: verifiedAtts.files.map((f) => ({
               filename: f.filename,
               path: path.relative(this.runtime.dataDir, f.absolutePath),
@@ -1007,19 +1248,35 @@ export class OutreachSendQueue {
   private async syncSequenceOnEnqueue(job: OutreachQueueJob): Promise<void> {
     const existing = await this.runtime.db.getSequence(job.rootDomain);
     const nowIso = this.nowFn().toISOString();
-    if (existing && (existing.status === "replied_circuit_broken" || existing.status === "unsubscribed")) {
+    if (
+      existing &&
+      (existing.status === "replied_circuit_broken" ||
+        existing.status === "unsubscribed" ||
+        existing.status === "paused")
+    ) {
       return;
     }
+
+    const stepAngleMap: Record<OutreachQueueJob["stepKey"], NonNullable<OutreachSequence["steps"][number]["angle"]>> = {
+      D0: "initial_hook",
+      D3: "compliance_leadtime",
+      D7: "sample_case_study",
+      D14: "polite_breakup",
+    };
 
     const baseSteps: OutreachSequence["steps"] = existing?.steps?.length
       ? existing.steps.map((s) =>
           s.stepKey === job.stepKey
             ? {
                 ...s,
+                angle: s.angle ?? stepAngleMap[job.stepKey],
                 subject: job.subject,
                 bodyText: job.bodyText,
                 bodyHtml: job.bodyHtml,
                 attachmentAssetIds: job.attachmentAssetIds,
+                inReplyTo: job.inReplyTo ?? s.inReplyTo,
+                references: job.references.length > 0 ? job.references : s.references,
+                queueJobId: job.id,
                 status: "scheduled" as const,
                 scheduledAt: job.scheduledAt,
               }
@@ -1029,18 +1286,54 @@ export class OutreachSendQueue {
           {
             stepKey: "D0",
             dayOffset: 0,
+            angle: "initial_hook",
             channel: "email",
             subject: job.subject,
             bodyText: job.bodyText,
             bodyHtml: job.bodyHtml,
             attachmentAssetIds: job.attachmentAssetIds,
+            references: [],
+            queueJobId: job.id,
             status: "scheduled",
             scheduledAt: job.scheduledAt,
           },
-          { stepKey: "D3", dayOffset: 3, channel: "email", subject: "", bodyText: "", attachmentAssetIds: [], status: "pending" },
-          { stepKey: "D7", dayOffset: 7, channel: "email", subject: "", bodyText: "", attachmentAssetIds: [], status: "pending" },
-          { stepKey: "D14", dayOffset: 14, channel: "email", subject: "", bodyText: "", attachmentAssetIds: [], status: "pending" },
+          {
+            stepKey: "D3",
+            dayOffset: 3,
+            angle: "compliance_leadtime",
+            channel: "email",
+            subject: "",
+            bodyText: "",
+            attachmentAssetIds: [],
+            references: [],
+            status: "pending",
+          },
+          {
+            stepKey: "D7",
+            dayOffset: 7,
+            angle: "sample_case_study",
+            channel: "email",
+            subject: "",
+            bodyText: "",
+            attachmentAssetIds: [],
+            references: [],
+            status: "pending",
+          },
+          {
+            stepKey: "D14",
+            dayOffset: 14,
+            angle: "polite_breakup",
+            channel: "email",
+            subject: "",
+            bodyText: "",
+            attachmentAssetIds: [],
+            references: [],
+            status: "pending",
+          },
         ];
+
+    const nextSeqStatus =
+      existing?.status === "in_progress" ? "in_progress" : "queued_throttled";
 
     await this.runtime.db.saveSequence({
       schemaVersion: 1,
@@ -1049,7 +1342,9 @@ export class OutreachSendQueue {
       contactId: job.contactId,
       contactEmail: job.contactEmail,
       senderAccountId: job.senderAccountId,
-      status: "queued_throttled",
+      scenario: existing?.scenario ?? job.scenario,
+      language: existing?.language ?? job.language,
+      status: nextSeqStatus,
       currentStepIndex: existing?.currentStepIndex ?? 0,
       timezone: job.timezone,
       sendWindowStart: existing?.sendWindowStart ?? "08:30",
@@ -1083,6 +1378,7 @@ export class OutreachSendQueue {
       bodyHtml: job.bodyHtml,
       rfcMessageId: job.rfcMessageId,
       inReplyTo: job.inReplyTo,
+      references: job.references,
       attachments: verifiedFiles.map((f) => ({
         filename: f.filename,
         path: path.relative(this.runtime.dataDir, f.absolutePath),
@@ -1093,27 +1389,72 @@ export class OutreachSendQueue {
       sentOrReceivedAt: sentAtIso,
     });
 
-    const updatedSteps: OutreachSequence["steps"] = (seq?.steps?.length
+    const stepOrder: Array<OutreachQueueJob["stepKey"]> = ["D0", "D3", "D7", "D14"];
+    const sentStepIdx = Math.max(0, stepOrder.indexOf(job.stepKey));
+    const stepAngleMap: Record<OutreachQueueJob["stepKey"], NonNullable<OutreachSequence["steps"][number]["angle"]>> = {
+      D0: "initial_hook",
+      D3: "compliance_leadtime",
+      D7: "sample_case_study",
+      D14: "polite_breakup",
+    };
+
+    const baseSteps: OutreachSequence["steps"] = seq?.steps?.length
       ? seq.steps
       : [
-          { stepKey: "D0" as const, dayOffset: 0, channel: "email" as const, subject: job.subject, bodyText: job.bodyText, attachmentAssetIds: job.attachmentAssetIds, status: "scheduled" as const },
-          { stepKey: "D3" as const, dayOffset: 3, channel: "email" as const, subject: "", bodyText: "", attachmentAssetIds: [], status: "pending" as const },
-          { stepKey: "D7" as const, dayOffset: 7, channel: "email" as const, subject: "", bodyText: "", attachmentAssetIds: [], status: "pending" as const },
-          { stepKey: "D14" as const, dayOffset: 14, channel: "email" as const, subject: "", bodyText: "", attachmentAssetIds: [], status: "pending" as const },
-        ]
-    ).map((step) =>
-      step.stepKey === job.stepKey
-        ? {
-            ...step,
-            subject: job.subject,
-            bodyText: job.bodyText,
-            bodyHtml: job.bodyHtml,
-            attachmentAssetIds: job.attachmentAssetIds,
-            status: "sent" as const,
-            sentAt: sentAtIso,
-            messageId: job.rfcMessageId,
-          }
-        : step,
+          { stepKey: "D0", dayOffset: 0, angle: "initial_hook", channel: "email", subject: job.subject, bodyText: job.bodyText, attachmentAssetIds: job.attachmentAssetIds, references: [], status: "scheduled" },
+          { stepKey: "D3", dayOffset: 3, angle: "compliance_leadtime", channel: "email", subject: "", bodyText: "", attachmentAssetIds: [], references: [], status: "pending" },
+          { stepKey: "D7", dayOffset: 7, angle: "sample_case_study", channel: "email", subject: "", bodyText: "", attachmentAssetIds: [], references: [], status: "pending" },
+          { stepKey: "D14", dayOffset: 14, angle: "polite_breakup", channel: "email", subject: "", bodyText: "", attachmentAssetIds: [], references: [], status: "pending" },
+        ];
+
+    const d0Step = baseSteps.find((s) => s.stepKey === "D0");
+    const d0SentMs =
+      job.stepKey === "D0"
+        ? Date.parse(sentAtIso)
+        : d0Step?.sentAt
+          ? Date.parse(d0Step.sentAt)
+          : Date.parse(sentAtIso);
+    const currentSentMs = Date.parse(sentAtIso);
+
+    const updatedSteps: OutreachSequence["steps"] = baseSteps.map((step) => {
+      if (step.stepKey === job.stepKey) {
+        return {
+          ...step,
+          angle: step.angle ?? stepAngleMap[job.stepKey],
+          subject: job.subject,
+          bodyText: job.bodyText,
+          bodyHtml: job.bodyHtml,
+          attachmentAssetIds: job.attachmentAssetIds,
+          inReplyTo: job.inReplyTo ?? step.inReplyTo,
+          references: job.references.length > 0 ? job.references : step.references,
+          queueJobId: job.id,
+          status: "sent" as const,
+          sentAt: sentAtIso,
+          messageId: job.rfcMessageId,
+        };
+      }
+      if (step.status === "pending" && !step.scheduledAt && step.dayOffset > 0) {
+        const targetMs = Math.max(
+          d0SentMs + step.dayOffset * 86_400_000,
+          currentSentMs + 2 * 86_400_000,
+        );
+        const win = computeNextSendWindow({
+          timezone: job.timezone,
+          countryCode: job.countryCode,
+          referenceTime: new Date(targetMs),
+          randomFn: this.randomFn,
+        });
+        return {
+          ...step,
+          angle: step.angle ?? stepAngleMap[step.stepKey],
+          scheduledAt: win.scheduledAt,
+        };
+      }
+      return step;
+    });
+
+    const hasRemainingSteps = updatedSteps.some(
+      (s) => s.status === "pending" || s.status === "scheduled",
     );
 
     await this.runtime.db.saveSequence({
@@ -1123,8 +1464,10 @@ export class OutreachSendQueue {
       contactId: job.contactId,
       contactEmail: job.contactEmail,
       senderAccountId: account.id,
-      status: "in_progress",
-      currentStepIndex: Math.max(seq?.currentStepIndex ?? 0, 1),
+      scenario: seq?.scenario ?? job.scenario,
+      language: seq?.language ?? job.language,
+      status: hasRemainingSteps ? "in_progress" : "completed",
+      currentStepIndex: Math.min(updatedSteps.length, Math.max(seq?.currentStepIndex ?? 0, sentStepIdx + 1)),
       timezone: job.timezone,
       sendWindowStart: seq?.sendWindowStart ?? "08:30",
       sendWindowEnd: seq?.sendWindowEnd ?? "17:30",

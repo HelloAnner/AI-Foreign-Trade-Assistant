@@ -4,13 +4,16 @@ import {
   EnqueueDraftsInputSchema,
   GenerateDraftInputSchema,
   UpdateDraftInputSchema,
+  type BounceAlertRecord,
   type EnqueueDraftsInput,
+  type FollowUpStepKey,
   type GenerateDraftInput,
   type OutreachDraft,
   type OutreachLanguage,
   type OutreachQueueJob,
   type OutreachScenario,
   type PreflightCheckResult,
+  type UnifiedReplyInboxItem,
   type UpdateDraftInput,
 } from "./schemas.js";
 import { OutreachCopyEngine, type OutreachLlmCaller } from "./copy-engine.js";
@@ -19,12 +22,17 @@ import {
   type OutreachQueueOptions,
   type SenderQuotaSummary,
 } from "./send-queue.js";
+import { SequenceScheduler } from "./sequence-scheduler.js";
+import {
+  ImapCircuitBreakerListener,
+  type ImapListenerOptions,
+} from "./imap-listener.js";
 import {
   buildConversationalWhatsappScript,
   buildWaMeLink,
 } from "./whatsapp.js";
 
-export interface OutreachServiceOptions extends OutreachQueueOptions {
+export interface OutreachServiceOptions extends OutreachQueueOptions, ImapListenerOptions {
   llmCaller?: OutreachLlmCaller;
 }
 
@@ -62,19 +70,30 @@ export interface OutreachBoardSnapshot {
     sizeBytes: number;
     skuTags: string[];
   }>;
+  bounceAlerts: BounceAlertRecord[];
+  inboxSummary: {
+    total: number;
+    unread: number;
+    byIntent: Record<string, number>;
+    recent: UnifiedReplyInboxItem[];
+  };
+  imapStatus: Awaited<ReturnType<ImapCircuitBreakerListener["getStatus"]>>;
 }
 
 /**
- * High-Level S4 Outreach Orchestration Service
+ * High-Level S4 + S5 Outreach Orchestration Service
  * Unifies:
  *  - Three-scenario Anti-AI multi-language copy engine (EN/DE/FR/ES/AR/JA)
- *  - Product PDF auto-attachment matching
- *  - WhatsApp conversational script + wa.me link generation
+ *  - Product PDF auto-attachment matching & WhatsApp wa.me generator
  *  - Anti-spam throttled timezone send queue & 4-gate preflight guard
+ *  - D0/D3/D7/D14 angle-shifted multi-step sequence scheduler
+ *  - IMAP periodic listener + 3-key cascade matcher + atomic circuit breaker + AI intent classifier
  */
 export class OutreachService {
   readonly copyEngine: OutreachCopyEngine;
   readonly sendQueue: OutreachSendQueue;
+  readonly sequences: SequenceScheduler;
+  readonly imap: ImapCircuitBreakerListener;
 
   constructor(
     private readonly runtime: FtaRuntime,
@@ -82,6 +101,17 @@ export class OutreachService {
   ) {
     this.copyEngine = new OutreachCopyEngine(runtime, options.llmCaller);
     this.sendQueue = new OutreachSendQueue(runtime, options);
+    this.sequences = new SequenceScheduler(runtime, this.sendQueue, {
+      llmCaller: options.llmCaller,
+      nowFn: options.nowFn,
+    });
+    this.imap = new ImapCircuitBreakerListener(runtime, this.sendQueue, {
+      imapClientFactory: options.imapClientFactory,
+      llmCaller: options.llmCaller,
+      replyPushOptions: options.replyPushOptions,
+      nowFn: options.nowFn,
+      defaultPollIntervalMs: options.defaultPollIntervalMs,
+    });
   }
 
   async generateDraft(input: GenerateDraftInput): Promise<OutreachDraft> {
@@ -246,13 +276,64 @@ export class OutreachService {
     };
   }
 
+  // ==================== S5 Multi-Step Sequences, IMAP & Unified Inbox ====================
+
+  async listSequences(filter?: Parameters<SequenceScheduler["listSequences"]>[0]) {
+    return this.sequences.listSequences(filter);
+  }
+
+  async tickDueSequences(options?: Parameters<SequenceScheduler["tickDueSequences"]>[0]) {
+    return this.sequences.tickDueSequences(options);
+  }
+
+  async previewFollowUpStep(rootDomain: string, stepKey: FollowUpStepKey, useLlm?: boolean) {
+    return this.sequences.generateFollowUpStep({ rootDomain, stepKey, useLlm });
+  }
+
+  async pollImap(options?: Parameters<ImapCircuitBreakerListener["pollAllAccounts"]>[0]) {
+    return this.imap.pollAllAccounts(options);
+  }
+
+  async ingestInboundMail(
+    rawOrStructured: Parameters<ImapCircuitBreakerListener["processInboundMessage"]>[0],
+    options?: Parameters<ImapCircuitBreakerListener["processInboundMessage"]>[1],
+  ) {
+    return this.imap.processInboundMessage(rawOrStructured, options);
+  }
+
+  async listInbox(filter?: Parameters<ImapCircuitBreakerListener["listInboxItems"]>[0]) {
+    return this.imap.listInboxItems(filter);
+  }
+
+  async getInboxItem(replyId: string) {
+    return this.imap.getInboxItem(replyId);
+  }
+
+  async updateInboxItem(
+    replyId: string,
+    patch: Parameters<ImapCircuitBreakerListener["updateInboxItem"]>[1],
+  ) {
+    return this.imap.updateInboxItem(replyId, patch);
+  }
+
+  async listBounceAlerts(filter?: Parameters<ImapCircuitBreakerListener["listBounceAlerts"]>[0]) {
+    return this.imap.listBounceAlerts(filter);
+  }
+
+  async switchBouncedContact(params: Parameters<ImapCircuitBreakerListener["switchBouncedContact"]>[0]) {
+    return this.imap.switchBouncedContact(params);
+  }
+
   async getBoardSnapshot(): Promise<OutreachBoardSnapshot> {
-    const [quota, suppressions, drafts, jobs, accounts] = await Promise.all([
+    const [quota, suppressions, drafts, jobs, accounts, bounceAlerts, inboxItems, imapStatus] = await Promise.all([
       this.sendQueue.getQuotaSummary(),
       this.sendQueue.suppression.list(false),
       this.copyEngine.listAllDrafts(),
       this.sendQueue.listJobs(),
       this.runtime.db.listAccounts(),
+      this.imap.listBounceAlerts({ status: "pending_switch" }),
+      this.imap.listInboxItems(),
+      this.imap.getStatus(),
     ]);
 
     const inProgress: OutreachBoardSnapshot["columns"]["in_progress"] = [];
@@ -308,6 +389,11 @@ export class OutreachService {
       })),
     ];
 
+    const byIntent: Record<string, number> = {};
+    for (const item of inboxItems) {
+      byIntent[item.intent] = (byIntent[item.intent] ?? 0) + 1;
+    }
+
     return {
       quota,
       suppressionCount: suppressions.length,
@@ -320,6 +406,14 @@ export class OutreachService {
       drafts,
       jobs,
       availablePdfAssets,
+      bounceAlerts,
+      inboxSummary: {
+        total: inboxItems.length,
+        unread: inboxItems.filter((i) => i.status === "unread").length,
+        byIntent,
+        recent: inboxItems.slice(0, 12),
+      },
+      imapStatus,
     };
   }
 }

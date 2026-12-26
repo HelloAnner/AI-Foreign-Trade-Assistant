@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { EmailGateDecisionSchema } from "@fta/shared";
+import {
+  EmailGateDecisionSchema,
+  ReferredContactSchema,
+  ReplyIntentSchema,
+  SequenceMatchMethodSchema,
+  SequenceStepAngleSchema,
+} from "@fta/shared";
 
 // ============================================================================
 // Core Outreach Enums & Domain Models (PDF #3 VDGS9D6Q §4 & D4.2 DoD)
@@ -273,6 +279,7 @@ export const OutreachQueueJobSchema = z.object({
   maxAttempts: z.number().int().positive().default(3),
   rfcMessageId: z.string().optional(),
   inReplyTo: z.string().optional(),
+  references: z.array(z.string()).default([]),
   preflightChecks: PreflightCheckResultSchema.optional(),
   diagnosticLog: z.array(z.string()).default([]),
   lastErrorCode: z.string().optional(),
@@ -341,3 +348,162 @@ export const EnqueueDraftsInputSchema = z.object({
   skipMxLiveCheck: z.boolean().default(false),
 });
 export type EnqueueDraftsInput = z.infer<typeof EnqueueDraftsInputSchema>;
+
+// ============================================================================
+// S5: Multi-Step Sequence, IMAP Cursor, Hard Bounce & Unified Reply Inbox
+// (PDF #3 VDGS9D6Q §5.1–§5.2 & D5.1 DoD)
+// ============================================================================
+
+export const FollowUpStepKeySchema = z.enum(["D3", "D7", "D14"]);
+export type FollowUpStepKey = z.infer<typeof FollowUpStepKeySchema>;
+
+export const FollowUpAuditResultSchema = z.object({
+  passed: z.boolean(),
+  wordCount: z.number().int().nonnegative(),
+  angle: SequenceStepAngleSchema,
+  violations: z.array(z.string()).default([]),
+  introducedValueTokens: z.array(z.string()).default([]),
+  priorOverlapRatio: z.number().min(0).max(1).default(0),
+});
+export type FollowUpAuditResult = z.infer<typeof FollowUpAuditResultSchema>;
+
+export const GeneratedFollowUpStepSchema = z.object({
+  rootDomain: z.string().min(3),
+  sequenceId: z.string().min(1),
+  stepKey: FollowUpStepKeySchema,
+  angle: SequenceStepAngleSchema,
+  language: OutreachLanguageSchema,
+  subject: z.string().min(1),
+  bodyText: z.string().min(1),
+  bodyHtml: z.string().optional(),
+  inReplyTo: z.string().optional(),
+  references: z.array(z.string()).default([]),
+  priorStepsRead: z.array(z.string()).default([]),
+  audit: FollowUpAuditResultSchema,
+  generationMode: z.enum(["llm", "deterministic_fallback"]).default("deterministic_fallback"),
+  llmModel: z.string().optional(),
+  generatedAt: z.string().datetime(),
+});
+export type GeneratedFollowUpStep = z.infer<typeof GeneratedFollowUpStepSchema>;
+
+export const ImapCursorRecordSchema = z.object({
+  accountId: z.string().min(1),
+  fromEmail: z.string().email(),
+  imapHost: z.string().min(1),
+  mailbox: z.string().default("INBOX"),
+  uidValidity: z.number().int().nonnegative().default(0),
+  lastUid: z.number().int().nonnegative().default(0),
+  processedMessageIds: z.array(z.string()).default([]),
+  lastPolledAt: z.string().datetime().optional(),
+  lastSuccessAt: z.string().datetime().optional(),
+  lastError: z.string().optional(),
+  consecutiveErrors: z.number().int().nonnegative().default(0),
+  totalFetched: z.number().int().nonnegative().default(0),
+  totalMatched: z.number().int().nonnegative().default(0),
+  totalCircuitBroken: z.number().int().nonnegative().default(0),
+  totalOooPostponed: z.number().int().nonnegative().default(0),
+  totalHardBounces: z.number().int().nonnegative().default(0),
+});
+export type ImapCursorRecord = z.infer<typeof ImapCursorRecordSchema>;
+
+export const ImapCursorsFileSchema = z.object({
+  schemaVersion: z.number().int().positive().default(1),
+  accounts: z.record(z.string(), ImapCursorRecordSchema).default({}),
+  updatedAt: z.string().datetime(),
+});
+export type ImapCursorsFile = z.infer<typeof ImapCursorsFileSchema>;
+
+export const BackupContactSuggestionSchema = z.object({
+  contactId: z.string().min(1),
+  fullName: z.string().min(1),
+  title: z.string().default(""),
+  email: z.string().email(),
+  dmuScore: z.number().min(0).max(100),
+  confidenceScore: z.number().min(0).max(100),
+  gateDecision: EmailGateDecisionSchema,
+});
+export type BackupContactSuggestion = z.infer<typeof BackupContactSuggestionSchema>;
+
+export const BounceAlertRecordSchema = z.object({
+  id: z.string().min(1),
+  rootDomain: z.string().min(3),
+  companyName: z.string().min(1),
+  sequenceId: z.string().optional(),
+  bouncedContactId: z.string().optional(),
+  bouncedContactName: z.string().default(""),
+  bouncedEmail: z.string().email(),
+  bounceCode: z.string().default("550 5.1.1"),
+  diagnostic: z.string().default(""),
+  inboundMessageId: z.string().optional(),
+  backupContacts: z.array(BackupContactSuggestionSchema).default([]),
+  status: z.enum(["pending_switch", "switched", "dismissed"]).default("pending_switch"),
+  switchedToContactId: z.string().optional(),
+  switchedToEmail: z.string().optional(),
+  detectedAt: z.string().datetime(),
+  resolvedAt: z.string().datetime().optional(),
+});
+export type BounceAlertRecord = z.infer<typeof BounceAlertRecordSchema>;
+
+export const BounceAlertsFileSchema = z.object({
+  schemaVersion: z.number().int().positive().default(1),
+  alerts: z.array(BounceAlertRecordSchema).default([]),
+  updatedAt: z.string().datetime(),
+});
+export type BounceAlertsFile = z.infer<typeof BounceAlertsFileSchema>;
+
+export const ReplyNotificationDeliverySchema = z.object({
+  channel: z.enum(["feishu", "wecom"]),
+  slotId: z.string(),
+  label: z.string(),
+  ok: z.boolean(),
+  dryRun: z.boolean().default(false),
+  statusCode: z.number().int().nullable().default(null),
+  attempts: z.number().int().positive().default(1),
+  latencyMs: z.number().int().nonnegative().default(0),
+  error: z.string().optional(),
+  deliveredAt: z.string().datetime(),
+});
+export type ReplyNotificationDelivery = z.infer<typeof ReplyNotificationDeliverySchema>;
+
+export const UnifiedReplyInboxItemSchema = z.object({
+  id: z.string().min(1),
+  messageId: z.string().min(1),
+  rootDomain: z.string().min(3),
+  companyName: z.string().min(1),
+  countryCode: z.string().default("UN"),
+  accountGrade: z.string().default("C"),
+  sequenceId: z.string().optional(),
+  fromEmail: z.string().email(),
+  fromName: z.string().default(""),
+  toEmail: z.string().default(""),
+  subject: z.string().default(""),
+  bodyText: z.string().default(""),
+  cleanReplyText: z.string().default(""),
+  rfcMessageId: z.string().optional(),
+  inReplyTo: z.string().optional(),
+  matchMethod: SequenceMatchMethodSchema,
+  intent: ReplyIntentSchema,
+  intentConfidence: z.number().min(0).max(1).default(0.85),
+  intentSummaryZh: z.string().default(""),
+  suggestedAction: z.string().default(""),
+  suggestedReplySubject: z.string().default(""),
+  suggestedReplyDraft: z.string().default(""),
+  referredContact: ReferredContactSchema.optional(),
+  oooReturnDate: z.string().datetime().optional(),
+  cancelledStepKeys: z.array(z.string()).default([]),
+  suppressedEmail: z.string().optional(),
+  feishuPushed: z.boolean().default(false),
+  notificationDeliveries: z.array(ReplyNotificationDeliverySchema).default([]),
+  status: z.enum(["unread", "reviewed", "replied", "archived"]).default("unread"),
+  receivedAt: z.string().datetime(),
+  processedAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+export type UnifiedReplyInboxItem = z.infer<typeof UnifiedReplyInboxItemSchema>;
+
+export const UnifiedReplyInboxFileSchema = z.object({
+  schemaVersion: z.number().int().positive().default(1),
+  items: z.array(UnifiedReplyInboxItemSchema).default([]),
+  updatedAt: z.string().datetime(),
+});
+export type UnifiedReplyInboxFile = z.infer<typeof UnifiedReplyInboxFileSchema>;
