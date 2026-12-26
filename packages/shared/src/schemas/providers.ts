@@ -11,6 +11,10 @@ export const LlmProviderKindSchema = z.enum([
 export type LlmProviderKind = z.infer<typeof LlmProviderKindSchema>;
 
 export const SearchProviderKindSchema = z.enum([
+  "searxng",
+  "duckduckgo",
+  "deepseek_search",
+  "osm_overpass",
   "tinyfish_search",
   "tavily",
   "serper",
@@ -20,6 +24,7 @@ export const SearchProviderKindSchema = z.enum([
 export type SearchProviderKind = z.infer<typeof SearchProviderKindSchema>;
 
 export const FetchProviderKindSchema = z.enum([
+  "local_http_turndown",
   "tinyfish_fetch",
   "jina",
   "firecrawl",

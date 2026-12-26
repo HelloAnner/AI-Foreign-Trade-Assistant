@@ -1,0 +1,29 @@
+{
+  "name": "@fta/hunter-engine",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Scenario 1 & S2 Core: Multi-language Query Expander, Free/OSS-First Multi-Source Search Router, Zero-Playwright Layered Site Fetcher (HTTP+Cloud/TinyAgent JS Fallback & 5s Dead-Site Guard), Two-Stage True-Buyer Qualifier & HunterOrchestrator",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@fta/core": "*",
+    "@fta/shared": "*",
+    "@mariozechner/pi-agent-core": "^0.73.1",
+    "@mariozechner/pi-ai": "^0.73.1",
+    "pdf-parse": "^2.4.5",
+    "tldts": "^7.0.15",
+    "zod": "^3.24.2"
+  }
+}

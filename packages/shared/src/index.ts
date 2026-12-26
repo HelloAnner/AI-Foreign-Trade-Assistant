@@ -11,6 +11,7 @@ export * from "./schemas/cache.js";
 export * from "./schemas/providers.js";
 export * from "./schemas/auth.js";
 export * from "./schemas/sse-events.js";
+export * from "./schemas/hunter.js";
 export * from "./mask.js";
 export * from "./domain.js";
 export * from "./contracts/openapi.js";

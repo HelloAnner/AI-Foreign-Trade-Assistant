@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@fta/core": "*",
+    "@fta/hunter-engine": "*",
     "@fta/s0-playbook": "*",
     "@fta/shared": "*",
     "clsx": "^2.1.1",
